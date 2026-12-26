@@ -122,10 +122,10 @@ class _MorningPlanScreenState extends State<MorningPlanScreen> {
                     ),
                   ),
                   const ClaySculpture(
-                    assetName: 'clay_schedule.png',
+                    assetName: 'empty_today.png',
                     fallbackIcon: LucideIcons.sunrise,
-                    fallbackColor: Color(0xFFDFAB42),
-                    size: 46,
+                    fallbackColor: Color(0xFFE6B04A),
+                    size: 50,
                   ),
                 ],
               ),

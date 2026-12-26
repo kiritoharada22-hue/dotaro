@@ -922,7 +922,7 @@ class _FocusScreenState extends State<FocusScreen> {
                     ),
                     Text(
                       activeStation.tagline,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),

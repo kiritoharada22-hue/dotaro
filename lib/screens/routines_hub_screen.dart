@@ -544,6 +544,17 @@ class _CeramicStudioShelf extends StatelessWidget {
   final int focusMinutes;
   final int firedVessels;
 
+  static String _formatProgress(int current, int target, String unit) {
+    if (unit == 'm' && target >= 60) {
+      final targetHours = target ~/ 60;
+      final currentLabel = current >= 60
+          ? '${(current / 60).toStringAsFixed(current % 60 == 0 ? 0 : 1)}h'
+          : '${current}m';
+      return '$currentLabel/${targetHours}h';
+    }
+    return '$current$unit/$target$unit';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
@@ -615,12 +626,27 @@ class _CeramicStudioShelf extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(LucideIcons.award, color: p.warning, size: 18),
-              const SizedBox(width: 8),
+              const ClaySculpture(
+                assetName: 'keepsake_vessel.png',
+                fallbackIcon: LucideIcons.award,
+                fallbackColor: Color(0xFFEC6454),
+                size: 46,
+              ),
+              const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  'Ceramic Studio Shelf',
-                  style: Theme.of(context).textTheme.titleLarge,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Ceramic Studio Shelf',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$routineCompletions routines · ${focusMinutes}m focus · $firedVessels ${firedVessels == 1 ? 'vessel' : 'vessels'} fired',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ),
               ),
               Container(
@@ -639,11 +665,6 @@ class _CeramicStudioShelf extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Cumulative keepsakes — never lost on a rest day ($routineCompletions routines · ${focusMinutes}m focus · $firedVessels ${firedVessels == 1 ? 'vessel' : 'vessels'} fired).',
-            style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 14),
           GridView.builder(
@@ -714,7 +735,7 @@ class _CeramicStudioShelf extends StatelessWidget {
                           Text(
                             unlocked
                                 ? k.detail
-                                : '${k.current}${k.unit}/${k.target}${k.unit}',
+                                : _formatProgress(k.current, k.target, k.unit),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context)
