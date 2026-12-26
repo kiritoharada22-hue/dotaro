@@ -1,0 +1,87 @@
+name: Dotaro Cloud CI (iOS Unsigned IPA + Dynamic Island + Android APK + Web)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      include_dynamic_island:
+        description: 'Include iOS Dynamic Island Live Activity extension (uses 2 App IDs in SideStore)'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Unit/Widget Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  build_ios_unsigned_ipa:
+    name: Build Unsigned iOS IPA (SideStore + Dynamic Island)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Wire iOS WAV Chimes & Dynamic Island Extension Target
+        env:
+          INCLUDE_DYNAMIC_ISLAND: ${{ github.event.inputs.include_dynamic_island != 'false' && 'true' || 'false' }}
+          NO_CODESIGN: 'true'
+        run: |
+          ruby -e "require 'xcodeproj'" 2>/dev/null || gem install xcodeproj --no-document
+          ruby ios/scripts/configure_ios_project.rb
+      - name: Build Unsigned iOS Release App
+        run: flutter build ios --release --no-codesign
+      - name: Verify iOS WAVs & Dynamic Island Extension, then Package Unsigned IPA
+        run: |
+          ls -la build/ios/iphoneos/Runner.app/tempo_*.wav
+          if [ -d "build/ios/iphoneos/Runner.app/PlugIns/DotaroLiveActivityExtension.appex" ]; then
+            echo "Verified Dynamic Island extension bundled!"
+            ls -la build/ios/iphoneos/Runner.app/PlugIns/DotaroLiveActivityExtension.appex
+          fi
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+          cd build/ipa && zip -qry ../dotaro-unsigned.ipa Payload
+          ls -lh ../dotaro-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dotaro-ios-unsigned-ipa
+          path: build/dotaro-unsigned.ipa
+
+  build_android_apk:
+    name: Build Android Release APKs
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+      - name: Verify Android WAV chimes survived R8
+        run: |
+          python3 -c "import zipfile; z=zipfile.ZipFile('build/app/outputs/flutter-apk/app-arm64-v8a-release.apk'); wavs=[i.filename for i in z.infolist() if i.filename.endswith('.wav')]; print('WAVs:', wavs); assert len(wavs)==3"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dotaro-android-apks
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk

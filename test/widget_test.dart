@@ -1,0 +1,814 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tempo/data/app_database.dart';
+import 'package:tempo/domain/models.dart';
+import 'package:tempo/domain/quick_add_parser.dart';
+import 'package:tempo/domain/repeat_engine.dart';
+import 'package:tempo/domain/streak_engine.dart';
+import 'package:tempo/services/ambient_sound_service.dart';
+import 'package:tempo/services/backup_service.dart';
+import 'package:tempo/services/notification_service.dart';
+import 'package:tempo/services/v3_device_services.dart';
+import 'package:tempo/services/widget_sync_service.dart';
+import 'package:tempo/state/tempo_controller.dart';
+import 'package:tempo/theme/tempo_theme.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  group('RepeatEngine — repeating, alternating weeks, holidays & clashes', () {
+    test('alternating-week (biweekly) schedule fires on week 0 and 2, skips week 1', () {
+      final anchor = DateTime(2026, 1, 5, 9, 0); // Monday
+      final item = TempoItemModel(
+        id: 'alt-1',
+        type: ItemType.schedule,
+        title: 'Biweekly Lab',
+        startAt: anchor,
+        endAt: DateTime(2026, 1, 5, 10, 30),
+        repeatRule: const RepeatRule(
+          frequency: RepeatFrequency.biweekly,
+          interval: 2,
+          weekdays: [DateTime.monday, DateTime.wednesday],
+        ),
+        updatedAt: anchor,
+      );
+
+      expect(RepeatEngine.occursOn(item, DateTime(2026, 1, 5)), isTrue);
+      expect(RepeatEngine.occursOn(item, DateTime(2026, 1, 7)), isTrue);
+      expect(RepeatEngine.occursOn(item, DateTime(2026, 1, 12)), isFalse);
+      expect(RepeatEngine.occursOn(item, DateTime(2026, 1, 14)), isFalse);
+      expect(RepeatEngine.occursOn(item, DateTime(2026, 1, 19)), isTrue);
+      expect(RepeatEngine.occursOn(item, DateTime(2026, 1, 21)), isTrue);
+    });
+
+    test('Holiday Mode pauses repeating schedules cleanly', () {
+      final anchor = DateTime(2026, 2, 2, 9, 0);
+      final item = TempoItemModel(
+        id: 'daily-1',
+        type: ItemType.schedule,
+        title: 'Standup',
+        startAt: anchor,
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.weekdays),
+        updatedAt: anchor,
+      );
+
+      expect(
+        RepeatEngine.occursOn(item, DateTime(2026, 2, 3), holidayMode: false),
+        isTrue,
+      );
+      expect(
+        RepeatEngine.occursOn(item, DateTime(2026, 2, 3), holidayMode: true),
+        isFalse,
+      );
+    });
+
+    test('detectClashes flags overlapping schedules and ignores adjacent ones', () {
+      final day = DateTime(2026, 3, 10);
+      final a = TempoItemModel(
+        id: 'a',
+        type: ItemType.schedule,
+        title: 'Design Review',
+        startAt: DateTime(2026, 3, 10, 10, 0),
+        endAt: DateTime(2026, 3, 10, 11, 0),
+        updatedAt: day,
+      );
+      final b = TempoItemModel(
+        id: 'b',
+        type: ItemType.schedule,
+        title: 'Client Call',
+        startAt: DateTime(2026, 3, 10, 10, 30),
+        endAt: DateTime(2026, 3, 10, 11, 30),
+        updatedAt: day,
+      );
+      final c = TempoItemModel(
+        id: 'c',
+        type: ItemType.schedule,
+        title: 'Lunch',
+        startAt: DateTime(2026, 3, 10, 11, 30),
+        endAt: DateTime(2026, 3, 10, 12, 30),
+        updatedAt: day,
+      );
+
+      final occs = RepeatEngine.schedulesForDay([a, b, c], day);
+      final clashing = RepeatEngine.clashingItemIds(occs);
+      expect(clashing, containsAll(['a', 'b']));
+      expect(clashing, isNot(contains('c')));
+    });
+  });
+
+  group('StreakEngine — skip-day preservation & heatmap', () {
+    test('skipped day preserves streak without incrementing or resetting', () {
+      final today = DateTime(2026, 4, 10);
+      final routine = TempoItemModel(
+        id: 'r1',
+        type: ItemType.routine,
+        title: 'Read 20m',
+        startAt: DateTime(2026, 4, 1, 20, 0),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: today,
+      );
+
+      final completions = [
+        CompletionRecord(
+          id: 'c1',
+          itemId: 'r1',
+          dateKey: '2026-04-10',
+          state: CompletionState.done,
+          completedAt: today,
+          updatedAt: today,
+        ),
+        CompletionRecord(
+          id: 'c2',
+          itemId: 'r1',
+          dateKey: '2026-04-09',
+          state: CompletionState.skipped,
+          completedAt: today,
+          updatedAt: today,
+        ),
+        CompletionRecord(
+          id: 'c3',
+          itemId: 'r1',
+          dateKey: '2026-04-08',
+          state: CompletionState.done,
+          completedAt: today,
+          updatedAt: today,
+        ),
+        CompletionRecord(
+          id: 'c4',
+          itemId: 'r1',
+          dateKey: '2026-04-07',
+          state: CompletionState.done,
+          completedAt: today,
+          updatedAt: today,
+        ),
+      ];
+
+      final stats = StreakEngine.computeRoutineStreak(
+        routine: routine,
+        completions: completions,
+        today: today,
+      );
+      expect(stats.currentStreak, 3);
+      expect(stats.totalDone, 3);
+      expect(stats.totalSkipped, 1);
+
+      final heatmap = StreakEngine.buildHeatmap(
+        routines: [routine],
+        completions: completions,
+        today: today,
+      );
+      expect(heatmap.length, 84);
+      expect(heatmap.last.level, 4);
+    });
+  });
+
+  group('NotificationService — escalation, quiet hours & 60-slot iOS cap', () {
+    test('plans escalating deadline reminders + start-by and enforces 60-slot cap', () {
+      final now = DateTime(2026, 5, 1, 10, 0);
+      final items = List.generate(
+        25,
+        (i) => TempoItemModel(
+          id: 'dl-$i',
+          type: ItemType.deadline,
+          title: 'Deadline $i',
+          dueAt: now.add(Duration(days: 10 + i)),
+          startByAt: now.add(Duration(days: 5 + i)),
+          priority: ItemPriority.high,
+          updatedAt: now,
+        ),
+      );
+
+      final planned = NotificationService.planUpcomingReminders(
+        items: items,
+        settings: const AppSettings(quietHoursEnabled: true),
+        now: now,
+      );
+
+      expect(planned.length, 60);
+      for (var i = 1; i < planned.length; i++) {
+        expect(
+          planned[i].fireAt.isBefore(planned[i - 1].fireAt),
+          isFalse,
+          reason: 'Nearest reminders must be scheduled first',
+        );
+      }
+    });
+  });
+
+  group('QuickAddParser & TimetableParser', () {
+    test('parses natural deadline with priority and time', () {
+      final res = QuickAddParser.parse(
+        'Submit final report tomorrow 5pm !high',
+        now: DateTime(2026, 6, 1, 9, 0),
+      );
+      expect(res.type, ItemType.deadline);
+      expect(res.priority, ItemPriority.high);
+      expect(res.dueAt?.day, 2);
+      expect(res.dueAt?.hour, 17);
+    });
+
+    test('parses multi-line timetable including biweekly lab', () {
+      final parsed = TimetableParser.parseLines(
+        'Mon Wed 09:00-10:30 Calculus\nFri 14:00-16:00 Chem Lab biweekly',
+        anchor: DateTime(2026, 6, 1, 8, 0),
+      );
+      expect(parsed.length, 2);
+      expect(parsed[0].repeatRule.weekdays, containsAll([1, 3]));
+      expect(parsed[1].repeatRule.frequency, RepeatFrequency.biweekly);
+    });
+  });
+
+  group('Drift SQLite Database & Backup JSON round-trip', () {
+    test('persists items & completions and round-trips JSON backup', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final now = DateTime(2026, 7, 1, 12, 0);
+      final item = TempoItemModel(
+        id: 'db-item-1',
+        type: ItemType.deadline,
+        title: 'Release Tempo',
+        dueAt: now.add(const Duration(days: 2)),
+        subtasks: const [Subtask(id: 's1', title: 'QA tests', done: true)],
+        updatedAt: now,
+      );
+
+      await db.upsertItem(item);
+      final fetched = await db.getAllItems();
+      expect(fetched.length, 1);
+      expect(fetched.first.subtasks.first.done, isTrue);
+
+      final jsonStr = BackupService.encodeBackup(
+        items: fetched,
+        completions: const [],
+        templates: const [],
+        focusSessions: const [],
+        settings: const AppSettings(themePreset: 'lavenderDream'),
+      );
+
+      final decoded = BackupPayload.fromJsonString(jsonStr);
+      expect(decoded.schemaVersion, 2);
+      expect(decoded.items.first.title, 'Release Tempo');
+      expect(decoded.settings?.themePreset, 'lavenderDream');
+    });
+  });
+
+  group('LocationProximityService', () {
+    test('detects nearby arrival trigger via Haversine distance', () {
+      final now = DateTime.now();
+      final item = TempoItemModel(
+        id: 'loc-1',
+        type: ItemType.schedule,
+        title: 'Pick up lab badge',
+        locationReminder: const LocationReminder(
+          label: 'Campus Gate',
+          lat: -6.2000,
+          lng: 106.8167,
+          radiusMeters: 300,
+          triggerOnEnter: true,
+        ),
+        updatedAt: now,
+      );
+
+      final nearHits = LocationProximityService.findTriggeredItems(
+        items: [item],
+        currentLat: -6.2005,
+        currentLng: 106.8169,
+      );
+      final farHits = LocationProximityService.findTriggeredItems(
+        items: [item],
+        currentLat: -6.3000,
+        currentLng: 106.9000,
+      );
+
+      expect(nearHits.length, 1);
+      expect(farHits, isEmpty);
+    });
+  });
+
+  group('Claymorphism Theme Contrast (Light & Dark)', () {
+    test('every preset has dark card surfaces in Dark Mode and light in Light Mode', () {
+      for (final preset in TempoThemePreset.values) {
+        final light = TempoPalette.forPreset(preset, Brightness.light);
+        final dark = TempoPalette.forPreset(preset, Brightness.dark);
+
+        expect(light.isDark, isFalse);
+        expect(dark.isDark, isTrue);
+
+        // Dark mode cards must be genuinely dark so light text has >=4.5:1 contrast
+        expect(dark.claySurface.computeLuminance(), lessThan(0.12));
+        expect(dark.accentSoft.computeLuminance(), lessThan(0.12));
+        expect(dark.scheduleCard.computeLuminance(), lessThan(0.12));
+        expect(dark.deadlineCard.computeLuminance(), lessThan(0.12));
+        expect(dark.routineCard.computeLuminance(), lessThan(0.12));
+        expect(dark.textPrimary.computeLuminance(), greaterThan(0.85));
+
+        // Light mode cards must be light & pastel with dark ink
+        expect(light.claySurface.computeLuminance(), greaterThan(0.85));
+        expect(light.textPrimary.computeLuminance(), lessThan(0.12));
+      }
+    });
+
+    testWidgets('TempoPalette.of(context) resolves Dark Mode extension cleanly',
+        (tester) async {
+      TempoPalette? captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          themeMode: ThemeMode.dark,
+          theme: TempoTheme.build(TempoThemePreset.candySky, Brightness.light),
+          darkTheme:
+              TempoTheme.build(TempoThemePreset.candySky, Brightness.dark),
+          home: Builder(
+            builder: (ctx) {
+              captured = TempoPalette.of(ctx);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(captured, isNotNull);
+      expect(captured!.isDark, isTrue);
+      expect(captured!.accentSoft.computeLuminance(), lessThan(0.12));
+    });
+  });
+
+  group('QA Sprint 1 & 2 Hardening Regressions', () {
+    test('backup JSON strips API keys and OAuth tokens (security)', () {
+      final jsonStr = BackupService.encodeBackup(
+        items: const [],
+        completions: const [],
+        templates: const [],
+        focusSessions: const [],
+        settings: const AppSettings(
+          themePreset: 'matchaMint',
+          supabaseAnonKey: 'super-secret-anon',
+          supabaseAccessToken: 'jwt-secret-token',
+          googleCalendarToken: 'ya29.super-secret',
+          ocrApiKey: 'ocr-secret-key',
+        ),
+      );
+      expect(jsonStr, isNot(contains('super-secret-anon')));
+      expect(jsonStr, isNot(contains('jwt-secret-token')));
+      expect(jsonStr, isNot(contains('ya29.super-secret')));
+      expect(jsonStr, isNot(contains('ocr-secret-key')));
+      final decoded = BackupPayload.fromJsonString(jsonStr);
+      expect(decoded.settings?.themePreset, 'matchaMint');
+      expect(decoded.settings?.supabaseAccessToken, isEmpty);
+      expect(decoded.settings?.googleCalendarToken, isEmpty);
+    });
+
+    test('completing deadline increments doneCount (1/2, never 0/1) and Next Up skips completed schedules', () {
+      final now = DateTime(2026, 8, 10, 10, 0);
+      final sched1 = TempoItemModel(
+        id: 's1',
+        type: ItemType.schedule,
+        title: 'Morning Sync',
+        startAt: DateTime(2026, 8, 10, 10, 30),
+        endAt: DateTime(2026, 8, 10, 11, 30),
+        status: ItemStatus.done,
+        updatedAt: now,
+      );
+      final dlDone = TempoItemModel(
+        id: 'd1',
+        type: ItemType.deadline,
+        title: 'Finished Report',
+        dueAt: DateTime(2026, 8, 10, 17, 0),
+        status: ItemStatus.done,
+        updatedAt: now,
+      );
+      final dlActive = TempoItemModel(
+        id: 'd2',
+        type: ItemType.deadline,
+        title: 'Next Active Deadline',
+        dueAt: DateTime(2026, 8, 11, 17, 0),
+        status: ItemStatus.active,
+        updatedAt: now,
+      );
+
+      final snap = WidgetSyncService().buildSnapshot(
+        items: [sched1, dlDone, dlActive],
+        completions: const [],
+        settings: const AppSettings(),
+        now: now,
+      );
+
+      expect(snap.totalCount, 3);
+      expect(snap.doneCount, 2);
+      // Next Up must skip completed sched1 and advance directly to dlActive!
+      expect(snap.nextUpItemId, 'd2');
+      expect(snap.nextUpTitle, 'Next Active Deadline');
+    });
+
+    test('Holiday Mode preserves longestStreak and 30-day completion rate; removed tombstones ignored', () {
+      final today = DateTime(2026, 9, 10);
+      final routine = TempoItemModel(
+        id: 'r-hol',
+        type: ItemType.routine,
+        title: 'Stretch',
+        startAt: DateTime(2026, 9, 6, 8, 0),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: today,
+      );
+      final completions = [
+        CompletionRecord(
+          id: 'c1',
+          itemId: 'r-hol',
+          dateKey: '2026-09-06',
+          state: CompletionState.done,
+          completedAt: today,
+          updatedAt: today,
+        ),
+        CompletionRecord(
+          id: 'c2',
+          itemId: 'r-hol',
+          dateKey: '2026-09-07',
+          state: CompletionState.done,
+          completedAt: today,
+          updatedAt: today,
+        ),
+        // Sep 8 & 9 are holiday days; Sep 10 done!
+        CompletionRecord(
+          id: 'c3',
+          itemId: 'r-hol',
+          dateKey: '2026-09-10',
+          state: CompletionState.done,
+          completedAt: today,
+          updatedAt: today,
+        ),
+        CompletionRecord(
+          id: 'c4',
+          itemId: 'r-hol',
+          dateKey: '2026-09-08',
+          state: CompletionState.removed,
+          completedAt: today,
+          updatedAt: today,
+        ),
+      ];
+
+      final stats = StreakEngine.computeRoutineStreak(
+        routine: routine,
+        completions: completions,
+        today: today,
+        holidayMode: true,
+        holidayStart: DateTime(2026, 9, 8),
+        holidayEnd: DateTime(2026, 9, 9),
+      );
+      expect(stats.currentStreak, 3);
+      expect(stats.longestStreak, 3);
+      expect(stats.completionRate30d, closeTo(1.0, 0.001));
+    });
+
+    test('QuickAddParser avoids false Routine and cleans due/weekday tokens', () {
+      final now = DateTime(2026, 6, 1, 9, 0); // Monday
+      final sched = QuickAddParser.parse(
+        'Read design brief tomorrow 2pm',
+        now: now,
+      );
+      expect(sched.type, ItemType.schedule);
+      expect(sched.title, 'Read design brief');
+
+      final dl = QuickAddParser.parse('Report due Fri 5pm', now: now);
+      expect(dl.type, ItemType.deadline);
+      expect(dl.title, 'Report');
+    });
+
+    test('NotificationService respects custom scheduleReminderLeadMinutes', () {
+      final now = DateTime(2026, 10, 1, 8, 0);
+      final item = TempoItemModel(
+        id: 'lead-1',
+        type: ItemType.schedule,
+        title: 'Standup',
+        startAt: DateTime(2026, 10, 1, 10, 0),
+        endAt: DateTime(2026, 10, 1, 10, 30),
+        updatedAt: now,
+      );
+      final planned = NotificationService.planUpcomingReminders(
+        items: [item],
+        settings: const AppSettings(
+          scheduleReminderLeadMinutes: 30,
+          morningSummaryEnabled: false,
+          eveningSummaryEnabled: false,
+        ),
+        now: now,
+      );
+      expect(planned.length, 1);
+      expect(planned.first.fireAt, DateTime(2026, 10, 1, 9, 30));
+    });
+
+    test('editing notes on a last-week completed deadline does not resurrect it on Today', () {
+      final today = DateTime(2026, 10, 15, 11, 0);
+      final oldCompletedDeadline = TempoItemModel(
+        id: 'dl-old',
+        type: ItemType.deadline,
+        title: 'Old Essay',
+        notes: 'Added reflection note today',
+        dueAt: DateTime(2026, 10, 8, 17, 0),
+        status: ItemStatus.done,
+        updatedAt: today, // edited today!
+      );
+      final completions = [
+        CompletionRecord(
+          id: 'dl-old_done',
+          itemId: 'dl-old',
+          dateKey: '2026-10-08', // actually completed last week
+          state: CompletionState.done,
+          completedAt: DateTime(2026, 10, 8, 16, 0),
+          updatedAt: DateTime(2026, 10, 8, 16, 0),
+        ),
+      ];
+
+      final snap = WidgetSyncService().buildSnapshot(
+        items: [oldCompletedDeadline],
+        completions: completions,
+        settings: const AppSettings(),
+        now: today,
+      );
+      expect(snap.totalCount, 0);
+      expect(snap.doneCount, 0);
+    });
+
+    test('setItemDoneExplicit is idempotent (double Done never unchecks)', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+
+      final today = DateTime(2026, 10, 20, 9, 0);
+      final routine = TempoItemModel(
+        id: 'r-idemp',
+        type: ItemType.routine,
+        title: 'Morning Walk',
+        startAt: today,
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: today,
+      );
+      await db.upsertItem(routine);
+      await ctrl.setItemDoneExplicit(routine, done: true, day: today);
+      await ctrl.setItemDoneExplicit(routine, done: true, day: today);
+
+      final comps = await db.getAllCompletions();
+      expect(comps.length, 1);
+      expect(comps.first.state, CompletionState.done);
+
+      await ctrl.setItemDoneExplicit(routine, done: false, day: today);
+      final afterUncheck = await db.getAllCompletions();
+      expect(afterUncheck.first.state, CompletionState.removed);
+    });
+
+    test('bundled Android ceramic notification WAV chimes exist and have RIFF headers', () {
+      for (final name in ['tempo_chime.wav', 'tempo_marimba.wav', 'tempo_bell.wav']) {
+        final f = File('android/app/src/main/res/raw/$name');
+        expect(f.existsSync(), isTrue, reason: 'Missing $name');
+        final bytes = f.readAsBytesSync();
+        expect(bytes.length, greaterThan(10000));
+        expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
+      }
+      final keepXml = File('android/app/src/main/res/raw/keep.xml');
+      expect(keepXml.existsSync(), isTrue, reason: 'Missing R8 raw keep.xml');
+      final content = keepXml.readAsStringSync();
+      expect(content, contains('@raw/tempo_chime'));
+      expect(content, contains('@raw/tempo_marimba'));
+      expect(content, contains('@raw/tempo_bell'));
+    });
+  });
+
+  group('Flagship Research Upgrades & Round-3 QA Fixes', () {
+    test('WidgetSyncService Next Up stays scoped within 7 days (never contradicts green All Done)', () {
+      final now = DateTime(2026, 11, 1, 10, 0);
+      final doneToday = TempoItemModel(
+        id: 'done-1',
+        type: ItemType.schedule,
+        title: 'Morning Standup',
+        startAt: DateTime(2026, 11, 1, 9, 0),
+        endAt: DateTime(2026, 11, 1, 9, 30),
+        status: ItemStatus.done,
+        updatedAt: now,
+      );
+      final farDeadline = TempoItemModel(
+        id: 'far-dl',
+        type: ItemType.deadline,
+        title: 'Tax Filing Next Year',
+        dueAt: DateTime(2027, 2, 15, 17, 0),
+        status: ItemStatus.active,
+        updatedAt: now,
+      );
+
+      final snap = WidgetSyncService().buildSnapshot(
+        items: [doneToday, farDeadline],
+        completions: const [],
+        settings: const AppSettings(),
+        now: now,
+      );
+
+      expect(snap.totalCount, 1);
+      expect(snap.doneCount, 1);
+      expect(snap.nextUpItemId, isNull);
+      expect(snap.nextUpTitle, 'All clear today');
+    });
+
+    test('DailyEnergyLevel scopes strictly to the day it was recorded', () {
+      const settings = AppSettings(
+        dailyEnergyKey: 'gentle',
+        dailyEnergyDateKey: '2026-11-05',
+      );
+      expect(settings.energyForDateKey('2026-11-05'), DailyEnergyLevel.gentle);
+      expect(settings.isGentleDayFor('2026-11-05'), isTrue);
+      expect(settings.energyForDateKey('2026-11-06'), isNull);
+      expect(settings.isGentleDayFor('2026-11-06'), isFalse);
+    });
+
+    test('shiftRemainingSchedulesToday shifts unstarted one-off events & Undo restores exact times', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+
+      final clock = DateTime(2026, 11, 10, 10, 0);
+      final upcoming = TempoItemModel(
+        id: 'up-1',
+        type: ItemType.schedule,
+        title: 'Design Sync',
+        startAt: DateTime(2026, 11, 10, 11, 0),
+        endAt: DateTime(2026, 11, 10, 12, 0),
+        updatedAt: clock,
+      );
+      final earlier = TempoItemModel(
+        id: 'past-1',
+        type: ItemType.schedule,
+        title: 'Early Breakfast',
+        startAt: DateTime(2026, 11, 10, 8, 0),
+        endAt: DateTime(2026, 11, 10, 8, 30),
+        updatedAt: clock,
+      );
+      final repeating = TempoItemModel(
+        id: 'rep-1',
+        type: ItemType.schedule,
+        title: 'Daily Standup',
+        startAt: DateTime(2026, 11, 10, 14, 0),
+        endAt: DateTime(2026, 11, 10, 14, 30),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: clock,
+      );
+
+      await db.upsertItemsBatch([upcoming, earlier, repeating]);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final originals = await ctrl.shiftRemainingSchedulesToday(
+        const Duration(minutes: 15),
+        now: clock,
+      );
+      expect(originals.length, 1);
+      expect(originals.first.id, 'up-1');
+
+      final afterShift =
+          (await db.getAllItems()).firstWhere((i) => i.id == 'up-1');
+      expect(afterShift.startAt, DateTime(2026, 11, 10, 11, 15));
+      expect(afterShift.endAt, DateTime(2026, 11, 10, 12, 15));
+
+      await ctrl.restoreItemsBatch(originals);
+      final afterUndo =
+          (await db.getAllItems()).firstWhere((i) => i.id == 'up-1');
+      expect(afterUndo.startAt, DateTime(2026, 11, 10, 11, 0));
+      expect(afterUndo.endAt, DateTime(2026, 11, 10, 12, 0));
+    });
+
+    test('Brain Dump Inbox capture & triage moves undated item into scheduled Today cleanly', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final thought = await ctrl.captureInboxThought('Buy watercolor paper');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(thought.isInbox, isTrue);
+      expect(ctrl.inboxItems.any((i) => i.id == thought.id), isTrue);
+
+      final scheduledAt = DateTime(2026, 11, 12, 15, 0);
+      await ctrl.triageInboxItem(thought, scheduleStart: scheduledAt);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(ctrl.inboxItems.any((i) => i.id == thought.id), isFalse);
+      final updated =
+          (await db.getAllItems()).firstWhere((i) => i.id == thought.id);
+      expect(updated.isInbox, isFalse);
+      expect(updated.type, ItemType.schedule);
+      expect(updated.startAt, scheduledAt);
+    });
+
+    test('Evening Shutdown rolls unfinished today items to tomorrow & marks shutdown complete', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final now = DateTime(2026, 11, 15, 20, 30);
+      final unfinished = TempoItemModel(
+        id: 'ev-1',
+        type: ItemType.deadline,
+        title: 'Draft studio brief',
+        dueAt: DateTime(2026, 11, 15, 18, 0),
+        updatedAt: now,
+      );
+      await ctrl.saveItem(unfinished);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final moved = await ctrl.completeEveningShutdown(
+        moveUnfinishedToTomorrow: true,
+        switchToEspresso: true,
+        now: now,
+      );
+      expect(moved, 1);
+      expect(ctrl.settings.hasShutdownFor('2026-11-15'), isTrue);
+      expect(ctrl.settings.themeMode, ThemeMode.dark);
+
+      final rolled =
+          (await db.getAllItems()).firstWhere((i) => i.id == 'ev-1');
+      expect(rolled.dueAt, DateTime(2026, 11, 16, 18, 0));
+    });
+
+    test('FocusSoundscape round-trips cleanly and routine completions exclude one-off deadlines', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(ctrl.focusSoundscape, FocusSoundscape.off);
+      await ctrl.setFocusSoundscape(FocusSoundscape.rain);
+      expect(ctrl.focusSoundscape, FocusSoundscape.rain);
+
+      final today = DateTime(2026, 11, 16, 9, 0);
+      final dl = TempoItemModel(
+        id: 'dl-only',
+        type: ItemType.deadline,
+        title: 'Ship invoice',
+        dueAt: today.add(const Duration(hours: 4)),
+        updatedAt: today,
+      );
+      final routine = TempoItemModel(
+        id: 'rt-only',
+        type: ItemType.routine,
+        title: 'Hydrate',
+        startAt: today,
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: today,
+      );
+      await ctrl.saveItem(dl);
+      await ctrl.saveItem(routine);
+      await ctrl.setItemDoneExplicit(dl, done: true, day: today);
+      await ctrl.setItemDoneExplicit(routine, done: true, day: today);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      // Must count ONLY the routine completion, never the one-off deadline!
+      expect(ctrl.lifetimeRoutineCompletions, 1);
+    });
+
+    test('Dotaro iOS pre-flight & Dynamic Island bundle assets are complete', () {
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<string>Dotaro</string>'));
+      expect(plist, contains('NSCameraUsageDescription'));
+      expect(plist, contains('NSPhotoLibraryUsageDescription'));
+      expect(plist, contains('NSMicrophoneUsageDescription'));
+      expect(plist, contains('NSSpeechRecognitionUsageDescription'));
+      expect(plist, contains('NSLocationWhenInUseUsageDescription'));
+      expect(plist, contains('NSSupportsLiveActivities'));
+      expect(plist, contains('<string>dotaro</string>'));
+
+      final iosIcon1024 = File(
+        'ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png',
+      );
+      expect(iosIcon1024.existsSync(), isTrue);
+      expect(iosIcon1024.lengthSync(), greaterThan(50000));
+
+      for (final wav in ['tempo_chime.wav', 'tempo_marimba.wav', 'tempo_bell.wav']) {
+        final f = File('ios/Runner/$wav');
+        expect(f.existsSync(), isTrue, reason: 'Missing iOS $wav');
+      }
+
+      for (final swiftFile in [
+        'ios/DotaroLiveActivity/DotaroActivityAttributes.swift',
+        'ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift',
+        'ios/DotaroLiveActivity/Info.plist',
+        'ios/scripts/configure_ios_project.rb',
+      ]) {
+        expect(File(swiftFile).existsSync(), isTrue, reason: 'Missing $swiftFile');
+      }
+
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, isNot(contains('clay_surface.frag')));
+    });
+  });
+}

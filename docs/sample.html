@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tempo sample</title>
+<style>:root{--bg:#eef1f7;--c:#fff;--t:#182033}@media(prefers-color-scheme:dark){:root{--bg:#141a28;--c:#202839;--t:#eef1f7}}
+body{margin:0;background:var(--bg);color:var(--t);font:16px system-ui;max-width:390px;margin:auto;padding:20px}
+.i{background:var(--c);border-left:6px solid;padding:14px;margin:8px 0;border-radius:8px;display:flex;gap:12px;align-items:center}
+.s{border-color:#3867d6}.d{border-color:#e0533d}.r{border-color:#23966b}small{display:block;opacity:.7}input{width:22px;height:22px}
+.done{text-decoration:line-through;opacity:.55}button{width:100%;padding:14px;border:0;border-radius:8px;background:#3867d6;color:#fff;font-size:16px}</style>
+<h1>Today</h1><p id="n">0 of 3 done</p><div id="l">
+<label class="i s"><input type="checkbox"><span>Team meeting<small>Schedule, 09:00</small></span></label>
+<label class="i d"><input type="checkbox"><span>Submit report<small>Deadline, 5 hours left</small></span></label>
+<label class="i r"><input type="checkbox"><span>Read 20 minutes<small>Routine, 6-day streak</small></span></label></div>
+<button id="a">Add sample item</button>
+<script>const u=()=>{const b=[...l.querySelectorAll('input')];b.forEach(x=>x.parentNode.classList.toggle('done',x.checked));n.textContent=b.filter(x=>x.checked).length+' of '+b.length+' done'};l.onchange=u;a.onclick=()=>{l.insertAdjacentHTML('beforeend','<label class="i s"><input type="checkbox"><span>New item<small>Schedule, 19:00</small></span></label>');u()}</script></html>

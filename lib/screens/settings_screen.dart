@@ -1,0 +1,1187 @@
+﻿import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../services/backup_service.dart';
+import '../services/sound_haptics.dart';
+import '../state/tempo_controller.dart';
+import '../theme/tempo_theme.dart';
+import '../widgets/clay_glass.dart';
+import '../widgets/clay_motion.dart';
+import 'advanced_sync_screen.dart';
+import 'widget_studio_screen.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key, required this.controller});
+
+  final TempoController controller;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  String _fmtMins(int mins) {
+    final h = (mins ~/ 60).toString().padLeft(2, '0');
+    final m = (mins % 60).toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  Future<void> _pickMinutes({
+    required int current,
+    required ValueChanged<int> onPicked,
+  }) async {
+    final t = await showTimePicker(
+      context: context,
+      useRootNavigator: false,
+      initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+    );
+    if (t != null) {
+      onPicked(t.hour * 60 + t.minute);
+    }
+  }
+
+  Future<void> _pickHolidayRange() async {
+    final s = widget.controller.settings;
+    final now = DateTime.now();
+    final initialStart = s.holidayStart ?? now;
+    final initialEnd = s.holidayEnd ?? now.add(const Duration(days: 7));
+    final range = await showDateRangePicker(
+      context: context,
+      useRootNavigator: false,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 3),
+      initialDateRange: DateTimeRange(
+        start: initialStart,
+        end: initialEnd.isBefore(initialStart) ? initialStart : initialEnd,
+      ),
+    );
+    if (range != null) {
+      await widget.controller.updateSettings(
+        s.copyWith(
+          holidayMode: true,
+          holidayStart: range.start,
+          holidayEnd: range.end,
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    final jsonStr = await widget.controller.exportBackupJson();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Backup Ready (JSON v2)'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Includes all items, streaks, templates, focus logs, and preferences. API keys and OAuth tokens are stripped for safety.',
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 150,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.black12,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    jsonStr,
+                    style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              await Clipboard.setData(ClipboardData(text: jsonStr));
+              if (ctx.mounted) Navigator.pop(ctx);
+              messenger.showSnackBar(
+                const SnackBar(content: Text('Backup JSON copied to clipboard')),
+              );
+            },
+            child: const Text('Copy JSON'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await SharePlus.instance.share(
+                  ShareParams(
+                    text: jsonStr,
+                    subject: 'Dotaro Backup JSON',
+                  ),
+                );
+              } catch (_) {
+                await Clipboard.setData(ClipboardData(text: jsonStr));
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Copied backup JSON to clipboard.'),
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _restoreBackup() async {
+    final pasteCtrl = TextEditingController();
+    var replaceAll = false;
+
+    final raw = await showDialog<String>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Restore Backup'),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final f = await FilePicker.pickFile(
+                        type: FileType.custom,
+                        allowedExtensions: const ['json', 'txt'],
+                      );
+                      if (f != null) {
+                        final bytes = await f.readAsBytes();
+                        setDlg(() => pasteCtrl.text = utf8.decode(bytes));
+                      }
+                    } catch (_) {}
+                  },
+                  icon: const Icon(LucideIcons.folderOpen, size: 16),
+                  label: const Text('Pick .json Backup File'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pasteCtrl,
+                  maxLines: 6,
+                  decoration: const InputDecoration(
+                    hintText: 'Or paste exported Dotaro JSON here...',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Replace existing data'),
+                  subtitle: const Text('Off = merge safely'),
+                  value: replaceAll,
+                  onChanged: (v) => setDlg(() => replaceAll = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, pasteCtrl.text.trim()),
+              child: const Text('Restore'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final count = await widget.controller.restoreBackupJson(
+        raw,
+        replaceExisting: replaceAll,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Restored $count items successfully.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Invalid backup JSON: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmClearAll() async {
+    final p = TempoPalette.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all local data?'),
+        content: const Text(
+          'This permanently deletes all schedules, deadlines, routines, streaks, templates, and focus logs on this device. Export a JSON backup first if you want to keep a copy.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: p.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear Everything'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.controller.clearAll();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Cleared all local data.')),
+        );
+      }
+    }
+  }
+
+  int _themeModeIndex(ThemeMode mode) {
+    switch (mode) {
+      case ThemeMode.system:
+        return 0;
+      case ThemeMode.light:
+        return 1;
+      case ThemeMode.dark:
+        return 2;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = widget.controller;
+    final s = ctrl.settings;
+    final p = TempoPalette.of(context);
+    final activePreset = TempoThemePreset.fromKey(s.themePreset);
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.8);
+
+    final holidayRangeLabel = (s.holidayStart != null && s.holidayEnd != null)
+        ? '${DateFormat('d MMM').format(s.holidayStart!)} – ${DateFormat('d MMM yyyy').format(s.holidayEnd!)}'
+        : 'All dates while enabled';
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 142),
+      children: [
+        Text('Settings', style: Theme.of(context).textTheme.displaySmall),
+        const SizedBox(height: 16),
+
+        // 1. Studio Appearance & Live Miniature Theme Previews
+        ClayCard(
+          borderRadius: 26,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SettingsSectionTitle(
+                icon: LucideIcons.palette,
+                color: p.accent,
+                title: 'Studio Appearance',
+              ),
+              const SizedBox(height: 14),
+              ClayMorphSegmentBar(
+                labels: const ['System', 'Light', 'Espresso'],
+                selectedIndex: _themeModeIndex(s.themeMode),
+                activeColor: p.schedule,
+                onSelected: (idx) {
+                  final mode = idx == 0
+                      ? ThemeMode.system
+                      : (idx == 1 ? ThemeMode.light : ThemeMode.dark);
+                  ctrl.updateSettings(s.copyWith(themeMode: mode));
+                },
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Text(
+                    'Clay Palettes',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const Spacer(),
+                  Text(
+                    activePreset.label,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: p.schedule,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // Text-scale-safe Live Interactive Miniature App Preview Carousel!
+              SizedBox(
+                height: 214 + (textScale - 1.0) * 28,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  itemCount: TempoThemePreset.values.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, idx) {
+                    final preset = TempoThemePreset.values[idx];
+                    final preview = TempoPalette.forPreset(
+                      preset,
+                      Theme.of(context).brightness,
+                    );
+                    return _ThemePreviewCard(
+                      preset: preset,
+                      preview: preview,
+                      selected: activePreset == preset,
+                      onTap: () {
+                        SoundHaptics.tap();
+                        ctrl.updateSettings(
+                          s.copyWith(themePreset: preset.name),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Tactile Feedback'),
+                subtitle: Text(
+                  kIsWeb
+                      ? 'Soft ceramic marimba tones on taps and completion'
+                      : 'Gentle tactile haptics on taps and completion',
+                ),
+                value: s.soundEffectsEnabled,
+                onChanged: (v) =>
+                    ctrl.updateSettings(s.copyWith(soundEffectsEnabled: v)),
+              ),
+              if (kIsWeb)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mobile Preview Frame'),
+                  subtitle:
+                      const Text('390×844 floating device bezel on desktop'),
+                  value: s.phoneFrameOnWeb,
+                  onChanged: (v) =>
+                      ctrl.updateSettings(s.copyWith(phoneFrameOnWeb: v)),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 2. Home Widgets & Holiday Mode (with Date Range Picker!)
+        ClayCard(
+          borderRadius: 26,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SettingsSectionTitle(
+                icon: LucideIcons.layoutGrid,
+                color: p.schedule,
+                title: 'Widgets & Holiday Mode',
+              ),
+              const SizedBox(height: 8),
+              Builder(
+                builder: (tileCtx) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(LucideIcons.smartphone, color: p.schedule),
+                  title: const Text('Widget Studio (3 Live Widgets)'),
+                  subtitle: const Text(
+                    'Today Overview, Live Countdown & Interactive Checklist',
+                  ),
+                  trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                  onTap: () {
+                    ClayMorphRoute.pushFromContext<void>(
+                      originContext: tileCtx,
+                      sourceColor: p.claySurface,
+                      sourceRadius: 20,
+                      builder: (_) => WidgetStudioScreen(controller: ctrl),
+                    );
+                  },
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const ClaySculpture(
+                  assetName: 'holiday_island.png',
+                  fallbackIcon: LucideIcons.palmtree,
+                  fallbackColor: Color(0xFFDFAB42),
+                  size: 38,
+                ),
+                title: const Text('Holiday Mode'),
+                subtitle: const Text(
+                  'Pauses repeating schedules & protects routine streaks',
+                ),
+                value: s.holidayMode,
+                onChanged: (v) =>
+                    ctrl.updateSettings(s.copyWith(holidayMode: v)),
+              ),
+              if (s.holidayMode)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  leading: Icon(LucideIcons.calendarRange, color: p.warning),
+                  title: const Text('Holiday Date Range'),
+                  subtitle: Text(holidayRangeLabel),
+                  trailing: s.holidayStart != null
+                      ? IconButton(
+                          tooltip: 'Clear dates',
+                          icon: const Icon(LucideIcons.x, size: 16),
+                          onPressed: () => ctrl.updateSettings(
+                            s.copyWith(
+                              clearHolidayStart: true,
+                              clearHolidayEnd: true,
+                            ),
+                          ),
+                        )
+                      : const Icon(LucideIcons.chevronRight, size: 16),
+                  onTap: _pickHolidayRange,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 3. Reminders, Lead Time, Quiet Hours & Daily Summaries
+        ClayCard(
+          borderRadius: 26,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _SettingsSectionTitle(
+                      icon: LucideIcons.bellRing,
+                      color: p.deadline,
+                      title: 'Reminders & Quiet Hours',
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.deadlineSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${ctrl.notifications.lastPlanned.length}/60',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: p.deadline),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Deadlines escalate at 7d, 3d, 1d & 3h with Done/Snooze actions. Queue caps at 60 slots (iOS safe).',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              Text('Schedule Lead Time',
+                  style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: const [0, 5, 10, 15, 30].map((mins) {
+                  return ClayChip(
+                    label: mins == 0 ? 'At start' : '${mins}m before',
+                    selected: s.scheduleReminderLeadMinutes == mins,
+                    color: p.schedule,
+                    onTap: () => ctrl.updateSettings(
+                      s.copyWith(scheduleReminderLeadMinutes: mins),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Quiet Hours'),
+                subtitle: Text(
+                  '${_fmtMins(s.quietStartMinutes)} – ${_fmtMins(s.quietEndMinutes)}',
+                ),
+                value: s.quietHoursEnabled,
+                onChanged: (v) =>
+                    ctrl.updateSettings(s.copyWith(quietHoursEnabled: v)),
+              ),
+              if (s.quietHoursEnabled)
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => _pickMinutes(
+                        current: s.quietStartMinutes,
+                        onPicked: (m) => ctrl.updateSettings(
+                          s.copyWith(quietStartMinutes: m),
+                        ),
+                      ),
+                      child: Text('Start ${_fmtMins(s.quietStartMinutes)}'),
+                    ),
+                    TextButton(
+                      onPressed: () => _pickMinutes(
+                        current: s.quietEndMinutes,
+                        onPicked: (m) => ctrl.updateSettings(
+                          s.copyWith(quietEndMinutes: m),
+                        ),
+                      ),
+                      child: Text('End ${_fmtMins(s.quietEndMinutes)}'),
+                    ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Morning Summary'),
+                subtitle: Text('Daily at ${_fmtMins(s.morningSummaryMinutes)}'),
+                value: s.morningSummaryEnabled,
+                onChanged: (v) =>
+                    ctrl.updateSettings(s.copyWith(morningSummaryEnabled: v)),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Evening Summary'),
+                subtitle: Text('Daily at ${_fmtMins(s.eveningSummaryMinutes)}'),
+                value: s.eveningSummaryEnabled,
+                onChanged: (v) =>
+                    ctrl.updateSettings(s.copyWith(eveningSummaryEnabled: v)),
+              ),
+              const SizedBox(height: 10),
+              Text('Alert Sound',
+                  style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: const [
+                  ('default', 'System'),
+                  ('chime', 'Chime'),
+                  ('marimba', 'Marimba'),
+                  ('bell', 'Warm Bell'),
+                ].map((pair) {
+                  return ClayChip(
+                    label: pair.$2,
+                    selected: s.notificationSound == pair.$1,
+                    color: p.deadline,
+                    onTap: () {
+                      if (pair.$1 == 'chime') {
+                        SoundHaptics.celebrate();
+                      } else if (pair.$1 == 'marimba') {
+                        SoundHaptics.checkDone();
+                      } else {
+                        SoundHaptics.tap();
+                      }
+                      ctrl.updateSettings(
+                        s.copyWith(notificationSound: pair.$1),
+                      );
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 4. Backup, Sync & Local Data (Developer Sync tucked neatly in sub-page!)
+        ClayCard(
+          borderRadius: 26,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SettingsSectionTitle(
+                icon: LucideIcons.hardDrive,
+                color: p.sunshine,
+                title: 'Backup, Sync & Data',
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ClayChip(
+                    label: 'Export JSON',
+                    icon: LucideIcons.download,
+                    selected: false,
+                    color: p.accent,
+                    onTap: _exportBackup,
+                  ),
+                  ClayChip(
+                    label: 'Restore JSON',
+                    icon: LucideIcons.upload,
+                    selected: false,
+                    color: p.schedule,
+                    onTap: _restoreBackup,
+                  ),
+                  ClayChip(
+                    label: 'Share Summary',
+                    icon: LucideIcons.send,
+                    selected: false,
+                    color: p.routine,
+                    onTap: () async {
+                      final text =
+                          BackupService.buildShareableTextSummary(ctrl.items);
+                      await Clipboard.setData(ClipboardData(text: text));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Copied shareable schedule summary.'),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+              const Divider(height: 24),
+              Builder(
+                builder: (syncCtx) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(LucideIcons.cloud, color: p.routine),
+                  title: const Text('Sync & Experimental Integrations'),
+                  subtitle: Text(
+                    s.hasSupabaseConfig || s.hasGoogleCalendarConfig
+                        ? 'Cloud sync configured · tap to manage'
+                        : 'Supabase, Google Calendar, OCR API & GPS',
+                  ),
+                  trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                  onTap: () {
+                    ClayMorphRoute.pushFromContext<void>(
+                      originContext: syncCtx,
+                      sourceColor: p.claySurface,
+                      sourceRadius: 20,
+                      builder: (_) => AdvancedSyncScreen(controller: ctrl),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: () async {
+                      await ctrl.loadStarterShowcaseData(markAsSample: true);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Loaded showcase sample data.'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(LucideIcons.sparkles, size: 16),
+                    label: const Text('Load Demo Data'),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: p.danger),
+                    onPressed: _confirmClearAll,
+                    icon: const Icon(LucideIcons.trash2, size: 16),
+                    label: const Text('Clear All'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsSectionTitle extends StatelessWidget {
+  const _SettingsSectionTitle({
+    required this.icon,
+    required this.color,
+    required this.title,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Icon(icon, color: color, size: 17),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+        ),
+      ],
+    );
+  }
+}
+
+/// Interactive miniature Tempo UI preview card showing each ceramic clay
+/// palette live in both Light Studio and Espresso Dark modes.
+class _ThemePreviewCard extends StatelessWidget {
+  const _ThemePreviewCard({
+    required this.preset,
+    required this.preview,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final TempoThemePreset preset;
+  final TempoPalette preview;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final host = TempoPalette.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${preset.label} theme preview',
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedScale(
+          scale: selected ? 1.0 : 0.97,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: SizedBox(
+            width: 136,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  height: 162,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [preview.canvasBg, preview.canvasBgBottom],
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: selected ? preview.schedule : host.clayBorder,
+                      width: selected ? 2.4 : 1.2,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: (selected ? preview.schedule : host.clayShadow)
+                            .withValues(alpha: selected ? 0.28 : 0.14),
+                        blurRadius: selected ? 16 : 8,
+                        offset: Offset(0, selected ? 6 : 3),
+                        spreadRadius: -3,
+                      ),
+                    ],
+                  ),
+                  child: Stack(
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    height: 4,
+                                    decoration: BoxDecoration(
+                                      color: preview.textMuted
+                                          .withValues(alpha: 0.55),
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Container(
+                                    width: 52,
+                                    height: 7.5,
+                                    decoration: BoxDecoration(
+                                      color: preview.textPrimary,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const Spacer(),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: preview.claySurface,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 5,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        color: preview.sunshine,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Container(
+                                      width: 10,
+                                      height: 4,
+                                      decoration: BoxDecoration(
+                                        color: preview.textPrimary
+                                            .withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 7),
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: preview.scheduleCard,
+                              borderRadius: BorderRadius.circular(12),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: preview.clayShadow
+                                      .withValues(alpha: 0.14),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Container(
+                                            width: 44,
+                                            height: 5.5,
+                                            decoration: BoxDecoration(
+                                              color: preview.textPrimary,
+                                              borderRadius:
+                                                  BorderRadius.circular(3),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3.5),
+                                          Container(
+                                            width: 30,
+                                            height: 3.5,
+                                            decoration: BoxDecoration(
+                                              color: preview.textMuted
+                                                  .withValues(alpha: 0.6),
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 18,
+                                      height: 18,
+                                      decoration: BoxDecoration(
+                                        color: preview.schedule
+                                            .withValues(alpha: 0.28),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Center(
+                                        child: Container(
+                                          width: 10,
+                                          height: 10,
+                                          decoration: BoxDecoration(
+                                            color: preview.schedule,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 5),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Container(
+                                        height: 10,
+                                        decoration: BoxDecoration(
+                                          color: preview.schedule,
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Container(
+                                      width: 20,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: preview.claySurfaceElevated,
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          _MiniPreviewRow(
+                            cardColor: preview.claySurface,
+                            dotColor: preview.deadline,
+                            lineColor: preview.textPrimary,
+                            subColor: preview.deadline,
+                            barWidth: 0.62,
+                          ),
+                          const SizedBox(height: 4),
+                          _MiniPreviewRow(
+                            cardColor: preview.claySurface,
+                            dotColor: preview.routine,
+                            lineColor: preview.textPrimary,
+                            subColor: preview.routine,
+                            barWidth: 0.44,
+                          ),
+                          const Spacer(),
+                          Container(
+                            height: 16,
+                            padding: const EdgeInsets.symmetric(horizontal: 7),
+                            decoration: BoxDecoration(
+                              color: preview.claySurfaceElevated,
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: preview.clayShadow
+                                      .withValues(alpha: 0.18),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Container(
+                                  width: 12,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: preview.clayWell,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: preview.textMuted
+                                        .withValues(alpha: 0.55),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                Container(
+                                  width: 12,
+                                  height: 12,
+                                  decoration: BoxDecoration(
+                                    color: preview.deadline,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: preview.textMuted
+                                        .withValues(alpha: 0.55),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: preview.textMuted
+                                        .withValues(alpha: 0.55),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (selected)
+                        Positioned(
+                          right: 0,
+                          top: 0,
+                          child: Container(
+                            width: 20,
+                            height: 20,
+                            decoration: BoxDecoration(
+                              color: preview.schedule,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: preview.canvasBg,
+                                width: 1.8,
+                              ),
+                            ),
+                            child: const Icon(
+                              LucideIcons.check,
+                              size: 11,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  preset.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontSize: 13,
+                        color: selected ? preview.schedule : host.textPrimary,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    for (final c in [
+                      preview.schedule,
+                      preview.deadline,
+                      preview.routine,
+                      preview.sunshine,
+                    ])
+                      Container(
+                        width: 10,
+                        height: 10,
+                        margin: const EdgeInsets.only(right: 4),
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniPreviewRow extends StatelessWidget {
+  const _MiniPreviewRow({
+    required this.cardColor,
+    required this.dotColor,
+    required this.lineColor,
+    required this.subColor,
+    required this.barWidth,
+  });
+
+  final Color cardColor;
+  final Color dotColor;
+  final Color lineColor;
+  final Color subColor;
+  final double barWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: dotColor.withValues(alpha: 0.20),
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: dotColor, width: 1.1),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FractionallySizedBox(
+                  widthFactor: barWidth,
+                  child: Container(
+                    height: 4.5,
+                    decoration: BoxDecoration(
+                      color: lineColor.withValues(alpha: 0.82),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Container(
+                  width: 28,
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: subColor.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
