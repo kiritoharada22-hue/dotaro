@@ -7,7 +7,8 @@ import '../services/clay_shader_loader.dart';
 import '../services/sound_haptics.dart';
 import '../theme/tempo_theme.dart';
 
-/// Calm warm ceramic studio backdrop — zero floating donuts/stars clutter.
+/// Luminous Satin-Porcelain / Velvet-Obsidian studio backdrop echoing the
+/// delicate iridescent pearl studio wash behind the Dotaro 3-bead icon.
 class AmbientMeshBackground extends StatelessWidget {
   const AmbientMeshBackground({super.key, required this.child});
 
@@ -24,7 +25,40 @@ class AmbientMeshBackground extends StatelessWidget {
           colors: [p.canvasBg, p.canvasBgBottom],
         ),
       ),
-      child: child,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(-0.85, -0.92),
+                  radius: 1.15,
+                  colors: [
+                    p.schedule.withValues(alpha: p.isDark ? 0.11 : 0.085),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(0.95, -0.55),
+                  radius: 1.05,
+                  colors: [
+                    p.deadline.withValues(alpha: p.isDark ? 0.08 : 0.065),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          child,
+        ],
+      ),
     );
   }
 }
@@ -935,6 +969,198 @@ class ClayProgressBar extends StatelessWidget {
                   color,
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// ---------------------------------------------------------------------------
+/// DOTARO SIGNATURE 3D SCULPTED CERAMIC BEAD
+/// Directly echoes the luminous periwinkle, cream, and coral spheres from
+/// Dotaro's brand icon — real radial dome shading + contact shadow + optional
+/// obsidian studio arc accent.
+/// ---------------------------------------------------------------------------
+class DotaroBead extends StatelessWidget {
+  const DotaroBead({
+    super.key,
+    required this.color,
+    this.size = 14,
+    this.glow = false,
+    this.withObsidianArc = false,
+  });
+
+  final Color color;
+  final double size;
+  final bool glow;
+  final bool withObsidianArc;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
+    return SizedBox(
+      width: withObsidianArc ? size + 8 : size,
+      height: withObsidianArc ? size + 8 : size,
+      child: CustomPaint(
+        painter: _DotaroBeadPainter(
+          color: color,
+          isDark: p.isDark,
+          glow: glow,
+          withObsidianArc: withObsidianArc,
+          arcColor: p.textPrimary,
+        ),
+      ),
+    );
+  }
+}
+
+class _DotaroBeadPainter extends CustomPainter {
+  _DotaroBeadPainter({
+    required this.color,
+    required this.isDark,
+    required this.glow,
+    required this.withObsidianArc,
+    required this.arcColor,
+  });
+
+  final Color color;
+  final bool isDark;
+  final bool glow;
+  final bool withObsidianArc;
+  final Color arcColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final r = (withObsidianArc ? size.width - 8 : size.width) * 0.5;
+
+    if (glow) {
+      canvas.drawCircle(
+        center,
+        r + 3.5,
+        Paint()
+          ..color = color.withValues(alpha: isDark ? 0.30 : 0.22)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+    }
+
+    canvas.drawCircle(
+      center.translate(0, r * 0.28),
+      r * 0.92,
+      Paint()
+        ..color = color.withValues(alpha: isDark ? 0.42 : 0.26)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+    );
+
+    canvas.drawCircle(
+      center,
+      r,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.38, -0.42),
+          radius: 0.95,
+          colors: [
+            Color.lerp(color, Colors.white, isDark ? 0.28 : 0.48)!,
+            color,
+            Color.lerp(color, Colors.black, isDark ? 0.34 : 0.18)!,
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: r)),
+    );
+
+    if (withObsidianArc) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: r + 3.5),
+        -math.pi * 0.72,
+        math.pi * 0.52,
+        false,
+        Paint()
+          ..color = arcColor.withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotaroBeadPainter old) =>
+      old.color != color || old.glow != glow || old.isDark != isDark;
+}
+
+/// ---------------------------------------------------------------------------
+/// ANTI-CARD-SOUP SATIN PORCELAIN GROUPED SHEET
+/// Groups related items into ONE sculptural porcelain pillow separated by
+/// razor-clean 0.6px inset hairlines (inspired by Things 3 & Apple Design Award
+/// minimalism) — eliminates the 12-floating-boxes AI template look!
+/// ---------------------------------------------------------------------------
+class PorcelainGroupedList extends StatelessWidget {
+  const PorcelainGroupedList({
+    super.key,
+    required this.children,
+    this.borderRadius = 26,
+    this.padding = const EdgeInsets.symmetric(vertical: 4),
+    this.surfaceColor,
+  });
+
+  final List<Widget> children;
+  final double borderRadius;
+  final EdgeInsetsGeometry padding;
+  final Color? surfaceColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
+    final fill = surfaceColor ?? p.claySurface;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(borderRadius),
+        boxShadow: [
+          BoxShadow(
+            color: p.clayShadow.withValues(alpha: p.isDark ? 0.44 : 0.16),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+            spreadRadius: -5,
+          ),
+          BoxShadow(
+            color: p.clayHighlight.withValues(alpha: p.isDark ? 0.04 : 0.80),
+            blurRadius: 8,
+            offset: const Offset(-2, -2),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: CustomPaint(
+          painter: _ClayMaterialPainter(
+            radius: borderRadius,
+            baseColor: fill,
+            gloss: 0.14,
+            grain: 0.012,
+            pressAmount: 0.0,
+            isDark: p.isDark,
+          ),
+          child: Padding(
+            padding: padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  children[i],
+                  if (i < children.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 56, right: 16),
+                      child: Divider(
+                        height: 1,
+                        thickness: 0.7,
+                        color: p.clayBorder.withValues(
+                          alpha: p.isDark ? 0.55 : 0.65,
+                        ),
+                      ),
+                    ),
+                ],
+              ],
             ),
           ),
         ),

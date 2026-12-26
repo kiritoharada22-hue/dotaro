@@ -216,10 +216,41 @@ class ItemDetailScreen extends StatelessWidget {
                           _DetailMetaRow(
                             icon: LucideIcons.calendarClock,
                             color: accent,
-                            text: item.endAt != null
-                                ? '${DateFormat('EEE, d MMM · HH:mm').format(item.startAt!)}–${DateFormat('HH:mm').format(item.endAt!)}'
-                                : DateFormat('EEE, d MMM · HH:mm')
-                                    .format(item.startAt!),
+                            text: item.isAllDay
+                                ? '${DateFormat('EEE, d MMM').format(item.startAt!)} · All day'
+                                : (item.endAt != null
+                                    ? '${DateFormat('EEE, d MMM · HH:mm').format(item.startAt!)}–${DateFormat('HH:mm').format(item.endAt!)}'
+                                    : DateFormat('EEE, d MMM · HH:mm')
+                                        .format(item.startAt!)),
+                          ),
+                        if (item.tag != null && ItemTag.fromKey(item.tag) != null)
+                          _DetailMetaRow(
+                            icon: LucideIcons.tag,
+                            color: p.accent,
+                            text: 'Tag: #${ItemTag.fromKey(item.tag)!.label}',
+                          ),
+                        if (item.bufferMinutes > 0)
+                          _DetailMetaRow(
+                            icon: LucideIcons.hourglass,
+                            color: p.schedule,
+                            text: 'Prep buffer: ${item.bufferMinutes} min before',
+                          ),
+                        if (item.reminderOffsetsMinutes != null)
+                          _DetailMetaRow(
+                            icon: item.isMuted
+                                ? LucideIcons.bellOff
+                                : LucideIcons.bellRing,
+                            color: item.isMuted ? p.textMuted : p.warning,
+                            text: item.isMuted
+                                ? 'Reminders muted for this dot'
+                                : 'Reminders: ${item.reminderOffsetsMinutes!.map((m) => m == 0 ? 'At time' : (m >= 1440 ? '${m ~/ 1440}d' : (m >= 60 ? '${m ~/ 60}h' : '${m}m'))).join(', ')} before',
+                          ),
+                        if (item.isQuantityRoutine)
+                          _DetailMetaRow(
+                            icon: LucideIcons.circleDot,
+                            color: p.routine,
+                            text:
+                                'Daily target: ${controller.routineProgressFor(item.id, now)}/${item.targetCount}',
                           ),
                         if (item.dueAt != null)
                           _DetailMetaRow(
@@ -338,6 +369,26 @@ class ItemDetailScreen extends StatelessWidget {
                           selected: isSkipped,
                           color: p.accent,
                           onTap: () => controller.markRoutineSkipped(item),
+                        ),
+                      if (item.type == ItemType.schedule &&
+                          item.repeatRule.isRepeating)
+                        ClayChip(
+                          label: 'Skip Just Today',
+                          icon: LucideIcons.calendarX,
+                          selected: false,
+                          color: p.warning,
+                          onTap: () async {
+                            await controller.skipSingleOccurrence(item, now);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Skipped today’s occurrence of "${item.title}" — series kept.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
                         ),
                       if (!kIsWeb &&
                           defaultTargetPlatform == TargetPlatform.iOS &&

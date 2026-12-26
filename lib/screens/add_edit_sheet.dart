@@ -7,15 +7,22 @@ import 'package:uuid/uuid.dart';
 import '../domain/models.dart';
 import '../domain/quick_add_parser.dart';
 import '../domain/repeat_engine.dart';
+import '../services/sound_haptics.dart';
 import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
+import '../widgets/precision_time_sheet.dart';
 import 'timetable_scan_screen.dart';
 
-/// Morphing Clay Composer — opens seamlessly from the '+' pill (via ClayMorphRoute).
-/// Houses natural-language Quick Add + Voice, Templates, Timetable Scan, and the
-/// clean Title + Time capture form (with smooth expandable "More" details).
+/// Morphing Clay Composer 2.0 — opens seamlessly from the '+' pill.
+/// Features:
+/// - Natural-language Quick Add (`#work`, `in 45m`, `for 90m`, `remind 30m before`) + Voice
+/// - 1-Minute Precision Ceramic Wheel & Direct Keypad Time Setter
+/// - 1-Tap Duration Pills (`15m · 30m · 45m · 1h · 1.5h · 2h`), All-Day & Overnight `+1d`
+/// - Ceramic Tag Lenses, Per-Item Multi-Reminders (or Muted), Prep Buffer,
+///   Recurring Deadlines, Nth Weekday / Yearly / X× per week / Repeat Count,
+///   and Quantity Routine bead targets (`1..20`).
 class AddEditItemSheet extends StatefulWidget {
   const AddEditItemSheet({
     super.key,
@@ -59,6 +66,23 @@ class AddEditItemSheet extends StatefulWidget {
 
 class _AddEditItemSheetState extends State<AddEditItemSheet> {
   static const _uuid = Uuid();
+  static const _durationPresets = <(int, String)>[
+    (15, '15m'),
+    (30, '30m'),
+    (45, '45m'),
+    (60, '1h'),
+    (90, '1.5h'),
+    (120, '2h'),
+  ];
+  static const _reminderPresetOffsets = <(int, String)>[
+    (0, 'At time'),
+    (5, '5m'),
+    (15, '15m'),
+    (30, '30m'),
+    (60, '1h'),
+    (120, '2h'),
+    (1440, '1d'),
+  ];
 
   late ItemType _type;
   late TextEditingController _titleCtrl;
@@ -67,12 +91,26 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
   late DateTime _primaryDate;
   late TimeOfDay _primaryTime;
   TimeOfDay? _endTime;
+  bool _endIsNextDay = false;
   DateTime? _startByAt;
+
   RepeatFrequency _freq = RepeatFrequency.none;
   int _repeatInterval = 1;
   DateTime? _repeatEndDate;
+  int? _repeatCount;
+  int _nthWeek = 1;
+  int _timesPerWeek = 3;
   List<int> _weekdays = [];
+  List<String> _exceptionDates = [];
   ItemPriority _priority = ItemPriority.medium;
+
+  bool _isAllDay = false;
+  String? _tag;
+  int _bufferMinutes = 0;
+  int _targetCount = 1;
+
+  /// `null` = Smart Default, `[]` = Muted, `[...]` = Custom multi-offsets
+  List<int>? _reminderOffsets;
 
   late List<Subtask> _subtasks;
   late List<RoutineStep> _routineSteps;
@@ -112,9 +150,14 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
 
     if (e?.endAt != null) {
       _endTime = TimeOfDay(hour: e!.endAt!.hour, minute: e.endAt!.minute);
+      _endIsNextDay = e.startAt != null &&
+          RepeatEngine.dateOnly(e.endAt!)
+              .isAfter(RepeatEngine.dateOnly(e.startAt!));
     } else {
       final endDt = initialDt.add(const Duration(minutes: 60));
       _endTime = TimeOfDay(hour: endDt.hour, minute: endDt.minute);
+      _endIsNextDay =
+          RepeatEngine.dateOnly(endDt).isAfter(RepeatEngine.dateOnly(initialDt));
     }
 
     _startByAt = e?.startByAt;
@@ -125,8 +168,20 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
     _repeatInterval = e?.repeatRule.interval ??
         (_freq == RepeatFrequency.biweekly ? 2 : 1);
     _repeatEndDate = e?.repeatRule.endDate;
+    _repeatCount = e?.repeatRule.count;
+    _nthWeek = e?.repeatRule.nthWeek ?? 1;
+    _timesPerWeek = e?.repeatRule.timesPerWeek ?? 3;
     _weekdays = List<int>.from(e?.repeatRule.weekdays ?? []);
+    _exceptionDates = List<String>.from(e?.repeatRule.exceptionDates ?? []);
     _priority = e?.priority ?? ItemPriority.medium;
+
+    _isAllDay = e?.isAllDay ?? false;
+    _tag = e?.tag;
+    _bufferMinutes = e?.bufferMinutes ?? 0;
+    _targetCount = e?.targetCount ?? 1;
+    _reminderOffsets = e?.reminderOffsetsMinutes != null
+        ? List<int>.from(e!.reminderOffsetsMinutes!)
+        : null;
 
     _subtasks = List<Subtask>.from(e?.subtasks ?? const []);
     _routineSteps = List<RoutineStep>.from(e?.routineSteps ?? const []);
@@ -150,26 +205,61 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         _primaryDate.year,
         _primaryDate.month,
         _primaryDate.day,
-        _primaryTime.hour,
-        _primaryTime.minute,
+        _isAllDay ? 0 : _primaryTime.hour,
+        _isAllDay ? 0 : _primaryTime.minute,
       );
 
   DateTime? get _composedEnd {
-    if (_type != ItemType.schedule || _endTime == null) return null;
-    final e = DateTime(
+    if (_type != ItemType.schedule) return null;
+    if (_isAllDay) {
+      return DateTime(
+        _primaryDate.year,
+        _primaryDate.month,
+        _primaryDate.day,
+        23,
+        59,
+      );
+    }
+    if (_endTime == null) return _composedPrimary.add(const Duration(minutes: 60));
+    var e = DateTime(
       _primaryDate.year,
       _primaryDate.month,
       _primaryDate.day,
       _endTime!.hour,
       _endTime!.minute,
     );
-    return e.isAfter(_composedPrimary)
-        ? e
-        : _composedPrimary.add(const Duration(minutes: 45));
+    if (_endIsNextDay || !e.isAfter(_composedPrimary)) {
+      e = e.add(const Duration(days: 1));
+    }
+    return e;
+  }
+
+  int get _currentDurationMinutes {
+    final end = _composedEnd;
+    if (end == null) return 60;
+    return end.difference(_composedPrimary).inMinutes.clamp(5, 1440);
+  }
+
+  void _applyDurationMinutes(int mins) {
+    SoundHaptics.tap();
+    final start = DateTime(
+      _primaryDate.year,
+      _primaryDate.month,
+      _primaryDate.day,
+      _primaryTime.hour,
+      _primaryTime.minute,
+    );
+    final end = start.add(Duration(minutes: mins));
+    setState(() {
+      _isAllDay = false;
+      _endTime = TimeOfDay(hour: end.hour, minute: end.minute);
+      _endIsNextDay =
+          RepeatEngine.dateOnly(end).isAfter(RepeatEngine.dateOnly(start));
+    });
   }
 
   String? get _scheduleClashLabel {
-    if (_type != ItemType.schedule || _saveToInbox) return null;
+    if (_type != ItemType.schedule || _saveToInbox || _isAllDay) return null;
     final candidate = _buildModel();
     final others =
         widget.controller.items.where((i) => i.id != candidate.id).toList();
@@ -197,8 +287,15 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
     final repeat = RepeatRule(
       frequency: _freq,
       interval: effectiveInterval,
-      weekdays: _weekdays,
+      weekdays: _freq == RepeatFrequency.nthWeekday && _weekdays.isEmpty
+          ? [_primaryDate.weekday]
+          : _weekdays,
       endDate: _repeatEndDate,
+      count: _repeatCount,
+      nthWeek: _freq == RepeatFrequency.nthWeekday ? _nthWeek : null,
+      timesPerWeek:
+          _freq == RepeatFrequency.timesPerWeek ? _timesPerWeek : null,
+      exceptionDates: _exceptionDates,
     );
 
     return TempoItemModel(
@@ -211,10 +308,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
       dueAt: isUndatedInbox || _type != ItemType.deadline ? null : primary,
       startByAt:
           isUndatedInbox || _type != ItemType.deadline ? null : _startByAt,
-      repeatRule:
-          isUndatedInbox || _type == ItemType.deadline
-              ? const RepeatRule()
-              : repeat,
+      repeatRule: isUndatedInbox ? const RepeatRule() : repeat,
       priority: _priority,
       status: widget.existing?.status ?? ItemStatus.active,
       snoozedUntil: widget.existing?.snoozedUntil,
@@ -224,6 +318,12 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
       attachments: _attachments,
       locationReminder: _locationReminder,
       externalCalendarId: widget.existing?.externalCalendarId,
+      isAllDay: _type == ItemType.schedule && _isAllDay && !isUndatedInbox,
+      reminderOffsetsMinutes: _reminderOffsets,
+      tag: _tag,
+      bufferMinutes:
+          (_type == ItemType.schedule && !_isAllDay) ? _bufferMinutes : 0,
+      targetCount: _type == ItemType.routine ? _targetCount.clamp(1, 20) : 1,
       updatedAt: now,
     );
   }
@@ -264,6 +364,8 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
           _titleError = null;
           _type = parsed.type;
           _priority = parsed.priority;
+          _tag = parsed.tag ?? _tag;
+          _reminderOffsets = parsed.reminderOffsetsMinutes ?? _reminderOffsets;
           _freq = parsed.repeatRule.frequency;
           _repeatInterval = parsed.repeatRule.interval;
           _weekdays = List<int>.from(parsed.repeatRule.weekdays);
@@ -277,6 +379,9 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
               hour: parsed.endAt!.hour,
               minute: parsed.endAt!.minute,
             );
+            _endIsNextDay = dt != null &&
+                RepeatEngine.dateOnly(parsed.endAt!)
+                    .isAfter(RepeatEngine.dateOnly(dt));
           }
           if (isFinal) _listeningVoice = false;
         });
@@ -306,20 +411,45 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
   }
 
   Future<void> _pickTime({bool isEnd = false}) async {
-    final picked = await showTimePicker(
-      context: context,
-      useRootNavigator: false,
+    final p = TempoPalette.of(context);
+    final accent = p.colorForType(_type.key);
+    final currentDuration = _currentDurationMinutes;
+    final res = await showPrecisionTimeSheet(
+      context,
       initialTime: isEnd ? (_endTime ?? _primaryTime) : _primaryTime,
+      title: isEnd
+          ? 'Set End Time'
+          : (_type == ItemType.deadline ? 'Set Due Time' : 'Set Start Time'),
+      accentColor: accent,
+      showQuickJumps: !isEnd,
     );
-    if (picked != null) {
-      setState(() {
-        if (isEnd) {
-          _endTime = picked;
-        } else {
-          _primaryTime = picked;
+    if (res == null) return;
+    setState(() {
+      if (isEnd) {
+        _endTime = res.time;
+        final startMins = _primaryTime.hour * 60 + _primaryTime.minute;
+        final endMins = res.time.hour * 60 + res.time.minute;
+        _endIsNextDay = endMins <= startMins;
+      } else {
+        if (res.overrideDate != null) {
+          _primaryDate = RepeatEngine.dateOnly(res.overrideDate!);
         }
-      });
-    }
+        _primaryTime = res.time;
+        if (_type == ItemType.schedule && !_isAllDay) {
+          final startDt = DateTime(
+            _primaryDate.year,
+            _primaryDate.month,
+            _primaryDate.day,
+            res.time.hour,
+            res.time.minute,
+          );
+          final endDt = startDt.add(Duration(minutes: currentDuration));
+          _endTime = TimeOfDay(hour: endDt.hour, minute: endDt.minute);
+          _endIsNextDay = RepeatEngine.dateOnly(endDt)
+              .isAfter(RepeatEngine.dateOnly(startDt));
+        }
+      }
+    });
   }
 
   Future<void> _pickStartBy() async {
@@ -331,16 +461,33 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
       lastDate: DateTime(2035),
     );
     if (d == null || !mounted) return;
-    final t = await showTimePicker(
-      context: context,
-      useRootNavigator: false,
+    final res = await showPrecisionTimeSheet(
+      context,
       initialTime: _startByAt != null
           ? TimeOfDay(hour: _startByAt!.hour, minute: _startByAt!.minute)
           : const TimeOfDay(hour: 10, minute: 0),
+      title: 'Start-By Reminder Time',
+      showQuickJumps: false,
     );
-    if (t == null) return;
+    if (res == null) return;
     setState(() {
-      _startByAt = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+      _startByAt =
+          DateTime(d.year, d.month, d.day, res.time.hour, res.time.minute);
+    });
+  }
+
+  void _toggleReminderOffset(int mins) {
+    SoundHaptics.tap();
+    setState(() {
+      final list = List<int>.from(_reminderOffsets ?? const []);
+      if (list.contains(mins)) {
+        list.remove(mins);
+        _reminderOffsets = list.isEmpty ? null : list;
+      } else {
+        list.add(mins);
+        list.sort((a, b) => b.compareTo(a));
+        _reminderOffsets = list;
+      }
     });
   }
 
@@ -620,11 +767,34 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         ItemType.routine => 'clay_routine.png',
       };
 
+  List<RepeatFrequency> get _availableFrequencies {
+    if (_type == ItemType.routine) {
+      return RepeatFrequency.values
+          .where((f) => f != RepeatFrequency.none)
+          .toList();
+    }
+    if (_type == ItemType.deadline) {
+      return const [
+        RepeatFrequency.none,
+        RepeatFrequency.weekly,
+        RepeatFrequency.biweekly,
+        RepeatFrequency.monthly,
+        RepeatFrequency.yearly,
+        RepeatFrequency.nthWeekday,
+      ];
+    }
+    return RepeatFrequency.values
+        .where((f) => f != RepeatFrequency.timesPerWeek)
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     final accent = p.colorForType(_type.key);
     final clashLabel = _scheduleClashLabel;
+    final durMins = _currentDurationMinutes;
+    final isMuted = _reminderOffsets != null && _reminderOffsets!.isEmpty;
 
     return Scaffold(
       body: AmbientMeshBackground(
@@ -632,7 +802,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
             children: [
-              // Clean editorial top bar
+              // Editorial top bar
               Row(
                 children: [
                   ClayIconButton(
@@ -644,7 +814,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      widget.existing == null ? 'New Entry' : 'Edit Entry',
+                      widget.existing == null ? 'New Dot' : 'Edit Dot',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                   ),
@@ -666,7 +836,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
               ),
               const SizedBox(height: 18),
 
-              // Natural-language Quick Add + Voice + Templates + Timetable Scan (for new items)
+              // Natural-language Quick Add + Voice + Templates + Timetable Scan
               if (widget.existing == null) ...[
                 ClayCard(
                   borderRadius: 24,
@@ -681,7 +851,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                               controller: _quickCtrl,
                               onSubmitted: (_) => _submitQuickPhrase(),
                               decoration: InputDecoration(
-                                hintText: 'Report due Fri 5pm',
+                                hintText: 'Study lab in 45m #study',
                                 isDense: true,
                                 prefixIcon: Icon(
                                   LucideIcons.sparkles,
@@ -757,7 +927,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
               ],
 
               // Gliding Clay-Taffy Type Switcher
@@ -771,8 +941,18 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                     _type = next;
                     if (next == ItemType.routine) {
                       _saveToInbox = false;
+                      _isAllDay = false;
                       if (_freq == RepeatFrequency.none) {
                         _freq = RepeatFrequency.daily;
+                      }
+                    } else if (next == ItemType.deadline) {
+                      _isAllDay = false;
+                      if (!_availableFrequencies.contains(_freq)) {
+                        _freq = RepeatFrequency.none;
+                      }
+                    } else {
+                      if (_freq == RepeatFrequency.timesPerWeek) {
+                        _freq = RepeatFrequency.weekly;
                       }
                     }
                   });
@@ -780,7 +960,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
               ),
               const SizedBox(height: 16),
 
-              // Minimal Title + Time card (< 10 seconds to save)
+              // Primary Sculpted Title + Precision Time + 1-Tap Duration Pills Card
               ClayCard(
                 borderRadius: 26,
                 padding: const EdgeInsets.all(16),
@@ -801,22 +981,37 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                         hintText: _type == ItemType.deadline
                             ? 'e.g. Submit architecture report'
                             : _type == ItemType.routine
-                                ? 'e.g. Read 20 minutes'
+                                ? 'e.g. Hydrate · 8 glasses'
                                 : 'e.g. Team design review',
                         errorText: _titleError,
                       ),
                     ),
                     if (_type != ItemType.routine) ...[
                       const SizedBox(height: 12),
-                      ClayChip(
-                        label: _saveToInbox
-                            ? 'Saving to Brain Dump Inbox (no date)'
-                            : 'Save to Inbox (pick date later)',
-                        icon: LucideIcons.inbox,
-                        selected: _saveToInbox,
-                        color: p.warning,
-                        onTap: () =>
-                            setState(() => _saveToInbox = !_saveToInbox),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ClayChip(
+                            label: _saveToInbox
+                                ? 'Inbox (no date)'
+                                : 'Save to Inbox',
+                            icon: LucideIcons.inbox,
+                            selected: _saveToInbox,
+                            color: p.warning,
+                            onTap: () =>
+                                setState(() => _saveToInbox = !_saveToInbox),
+                          ),
+                          if (_type == ItemType.schedule && !_saveToInbox)
+                            ClayChip(
+                              label: 'All-Day',
+                              icon: LucideIcons.sun,
+                              selected: _isAllDay,
+                              color: accent,
+                              onTap: () =>
+                                  setState(() => _isAllDay = !_isAllDay),
+                            ),
+                        ],
                       ),
                     ],
                     AnimatedSize(
@@ -825,6 +1020,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                       child: (_saveToInbox && _type != ItemType.routine)
                           ? const SizedBox.shrink()
                           : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const SizedBox(height: 14),
                                 Row(
@@ -880,59 +1076,141 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: ClayWell(
-                                        borderRadius: 18,
-                                        padding: EdgeInsets.zero,
-                                        child: InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(18),
-                                          onTap: () => _pickTime(),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 12,
-                                            ),
-                                            child: Row(
-                                              children: [
-                                                Icon(LucideIcons.clock,
-                                                    size: 16, color: accent),
-                                                const SizedBox(width: 8),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                        _type ==
-                                                                ItemType
-                                                                    .deadline
-                                                            ? 'Due time'
-                                                            : 'Time',
-                                                        style: Theme.of(context)
-                                                            .textTheme
-                                                            .labelSmall,
-                                                      ),
-                                                      Text(
-                                                        _primaryTime
-                                                            .format(context),
-                                                        style: Theme.of(context)
-                                                            .textTheme
-                                                            .titleSmall,
-                                                      ),
-                                                    ],
+                                    if (!_isAllDay) ...[
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: ClayWell(
+                                          borderRadius: 18,
+                                          padding: EdgeInsets.zero,
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(18),
+                                            onTap: () => _pickTime(),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 14,
+                                                vertical: 12,
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  Icon(LucideIcons.clock,
+                                                      size: 16, color: accent),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Text(
+                                                          _type ==
+                                                                  ItemType
+                                                                      .deadline
+                                                              ? 'Due time'
+                                                              : 'Start time',
+                                                          style:
+                                                              Theme.of(context)
+                                                                  .textTheme
+                                                                  .labelSmall,
+                                                        ),
+                                                        Text(
+                                                          _primaryTime
+                                                              .format(context),
+                                                          style:
+                                                              Theme.of(context)
+                                                                  .textTheme
+                                                                  .titleSmall,
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
-                                                ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ],
                                 ),
+                                // Structured/Tiimo 1-Tap Duration Pills for Schedules!
+                                if (_type == ItemType.schedule && !_isAllDay) ...[
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      Text(
+                                        'Duration',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall,
+                                      ),
+                                      const Spacer(),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(10),
+                                        onTap: () => _pickTime(isEnd: true),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                'Ends ${(_endTime ?? _primaryTime).format(context)}',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(color: accent),
+                                              ),
+                                              if (_endIsNextDay) ...[
+                                                const SizedBox(width: 5),
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 5,
+                                                    vertical: 1,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: p.accentSoft,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            6),
+                                                  ),
+                                                  child: Text(
+                                                    '+1d',
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .labelSmall
+                                                        ?.copyWith(
+                                                          fontSize: 9.5,
+                                                          color: p.accent,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 7,
+                                    runSpacing: 7,
+                                    children: _durationPresets.map((pair) {
+                                      return ClayChip(
+                                        label: pair.$2,
+                                        selected: durMins == pair.$1,
+                                        color: accent,
+                                        onTap: () =>
+                                            _applyDurationMinutes(pair.$1),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
                               ],
                             ),
                     ),
@@ -984,7 +1262,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                         child: Text(
                           _showMore
                               ? 'Hide details'
-                              : 'More options (repeat, priority, subtasks, steps, links, place)',
+                              : 'More options (tag, reminders, repeat, buffer, target, notes)',
                           style: Theme.of(context)
                               .textTheme
                               .labelLarge
@@ -1006,185 +1284,440 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (_type == ItemType.schedule) ...[
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                dense: true,
-                                leading: Icon(LucideIcons.clockArrowUp,
-                                    size: 18, color: accent),
-                                title: const Text('End time'),
-                                trailing: Text(
-                                  (_endTime ?? _primaryTime).format(context),
-                                  style: Theme.of(context).textTheme.titleSmall,
+                            // 1. Ceramic Tag Lens
+                            Text('Ceramic Tag',
+                                style: Theme.of(context).textTheme.labelLarge),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: ItemTag.values.map((t) {
+                                final c = switch (t) {
+                                  ItemTag.work => p.schedule,
+                                  ItemTag.study => p.accent,
+                                  ItemTag.health => p.routine,
+                                  ItemTag.personal => p.sunshine,
+                                };
+                                return ClayChip(
+                                  label: '#${t.label}',
+                                  selected: _tag == t.key,
+                                  color: c,
+                                  onTap: () => setState(
+                                    () => _tag = _tag == t.key ? null : t.key,
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                            const Divider(height: 24),
+
+                            // 2. Per-Item Custom Reminders (Smart Default / Muted / Multi-Offset!)
+                            Row(
+                              children: [
+                                Text(
+                                  'Reminders',
+                                  style: Theme.of(context).textTheme.labelLarge,
                                 ),
-                                onTap: () => _pickTime(isEnd: true),
+                                const Spacer(),
+                                Text(
+                                  _reminderOffsets == null
+                                      ? 'Smart default'
+                                      : (isMuted
+                                          ? 'Muted'
+                                          : '${_reminderOffsets!.length} alert${_reminderOffsets!.length == 1 ? '' : 's'}'),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: accent),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 7,
+                              runSpacing: 7,
+                              children: [
+                                ClayChip(
+                                  label: 'Default',
+                                  selected: _reminderOffsets == null,
+                                  color: accent,
+                                  onTap: () =>
+                                      setState(() => _reminderOffsets = null),
+                                ),
+                                ClayChip(
+                                  label: 'Muted',
+                                  icon: LucideIcons.bellOff,
+                                  selected: isMuted,
+                                  color: p.textMuted,
+                                  onTap: () =>
+                                      setState(() => _reminderOffsets = []),
+                                ),
+                                ..._reminderPresetOffsets.map((pair) {
+                                  final active = _reminderOffsets != null &&
+                                      _reminderOffsets!.contains(pair.$1);
+                                  return ClayChip(
+                                    label: pair.$2,
+                                    selected: active,
+                                    color: p.warning,
+                                    onTap: () => _toggleReminderOffset(pair.$1),
+                                  );
+                                }),
+                              ],
+                            ),
+                            const Divider(height: 24),
+
+                            // 3. Schedule Transition Buffer
+                            if (_type == ItemType.schedule && !_isAllDay) ...[
+                              Text(
+                                'Prep / Travel Buffer',
+                                style: Theme.of(context).textTheme.labelLarge,
                               ),
-                              const Divider(height: 16),
-                            ],
-                            if (_type != ItemType.deadline) ...[
-                              Text('Repeat',
-                                  style:
-                                      Theme.of(context).textTheme.labelLarge),
                               const SizedBox(height: 8),
                               Wrap(
                                 spacing: 8,
                                 runSpacing: 8,
-                                children: RepeatFrequency.values
-                                    .map(
-                                      (f) => ClayChip(
-                                        label: f.label,
-                                        selected: _freq == f,
-                                        color: accent,
-                                        onTap: () => setState(() {
-                                          _freq = f;
-                                          if (f == RepeatFrequency.biweekly &&
-                                              _repeatInterval < 2) {
-                                            _repeatInterval = 2;
-                                          } else if (f ==
-                                              RepeatFrequency.none) {
-                                            _repeatEndDate = null;
-                                          }
-                                        }),
-                                      ),
-                                    )
-                                    .toList(),
+                                children: const [0, 10, 15, 30].map((m) {
+                                  return ClayChip(
+                                    label: m == 0 ? 'None' : '+${m}m before',
+                                    selected: _bufferMinutes == m,
+                                    color: p.schedule,
+                                    onTap: () =>
+                                        setState(() => _bufferMinutes = m),
+                                  );
+                                }).toList(),
                               ),
-                              if (_freq != RepeatFrequency.none &&
-                                  _freq != RepeatFrequency.weekdays) ...[
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Text(
-                                      'Every',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodyMedium,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    ClayIconButton(
-                                      icon: LucideIcons.minus,
-                                      tooltip: 'Decrease interval',
-                                      size: 36,
-                                      onPressed: _repeatInterval > 1
-                                          ? () => setState(
-                                                () => _repeatInterval--,
-                                              )
-                                          : null,
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      child: Text(
-                                        '$_repeatInterval',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
-                                      ),
-                                    ),
-                                    ClayIconButton(
-                                      icon: LucideIcons.plus,
-                                      tooltip: 'Increase interval',
-                                      size: 36,
-                                      onPressed: _repeatInterval < 12
-                                          ? () => setState(
-                                                () => _repeatInterval++,
-                                              )
-                                          : null,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      _freq == RepeatFrequency.daily
-                                          ? (_repeatInterval == 1
-                                              ? 'day'
-                                              : 'days')
-                                          : _freq == RepeatFrequency.monthly
-                                              ? (_repeatInterval == 1
-                                                  ? 'month'
-                                                  : 'months')
-                                              : (_repeatInterval == 1
-                                                  ? 'week'
-                                                  : 'weeks'),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodyMedium,
-                                    ),
-                                  ],
-                                ),
-                              ],
-                              if (_freq != RepeatFrequency.none) ...[
-                                const SizedBox(height: 6),
-                                ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  dense: true,
-                                  leading: Icon(LucideIcons.calendarOff,
-                                      size: 17, color: accent),
-                                  title: Text(
-                                    _repeatEndDate == null
-                                        ? 'Repeat ends: Never'
-                                        : 'Repeat ends: ${DateFormat('d MMM yyyy').format(_repeatEndDate!)}',
-                                  ),
-                                  trailing: _repeatEndDate != null
-                                      ? IconButton(
-                                          icon: const Icon(LucideIcons.x,
-                                              size: 16),
-                                          onPressed: () => setState(
-                                              () => _repeatEndDate = null),
-                                        )
-                                      : const Icon(LucideIcons.chevronRight,
-                                          size: 16),
-                                  onTap: () async {
-                                    final picked = await showDatePicker(
-                                      context: context,
-                                      useRootNavigator: false,
-                                      initialDate: _repeatEndDate ??
-                                          _primaryDate
-                                              .add(const Duration(days: 60)),
-                                      firstDate: _primaryDate,
-                                      lastDate: DateTime(2036),
-                                    );
-                                    if (picked != null) {
-                                      setState(() => _repeatEndDate = picked);
-                                    }
-                                  },
-                                ),
-                              ],
-                              if (_freq == RepeatFrequency.weekly ||
-                                  _freq == RepeatFrequency.biweekly ||
-                                  _freq == RepeatFrequency.custom) ...[
-                                const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: const [
-                                    (1, 'Mon'),
-                                    (2, 'Tue'),
-                                    (3, 'Wed'),
-                                    (4, 'Thu'),
-                                    (5, 'Fri'),
-                                    (6, 'Sat'),
-                                    (7, 'Sun'),
-                                  ].map((pair) {
-                                    final active = _weekdays.contains(pair.$1);
-                                    return ClayChip(
-                                      label: pair.$2,
-                                      selected: active,
-                                      color: accent,
-                                      onTap: () {
-                                        setState(() {
-                                          if (active) {
-                                            _weekdays.remove(pair.$1);
-                                          } else {
-                                            _weekdays.add(pair.$1);
-                                          }
-                                        });
-                                      },
-                                    );
-                                  }).toList(),
-                                ),
-                              ],
-                              const SizedBox(height: 16),
+                              const Divider(height: 24),
                             ],
+
+                            // 4. Quantity Routine Target (1 = single check, >1 = ceramic bead stepper!)
+                            if (_type == ItemType.routine) ...[
+                              Text(
+                                'Daily Bead Target',
+                                style: Theme.of(context).textTheme.labelLarge,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Set > 1 for counted habits (e.g. 8 glasses of water or 3 study blocks).',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final c in const [1, 3, 5, 8])
+                                    ClayChip(
+                                      label: c == 1 ? '1× (Check)' : '$c× / day',
+                                      selected: _targetCount == c,
+                                      color: p.routine,
+                                      onTap: () =>
+                                          setState(() => _targetCount = c),
+                                    ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ClayIconButton(
+                                        icon: LucideIcons.minus,
+                                        tooltip: 'Decrease target',
+                                        size: 36,
+                                        onPressed: _targetCount > 1
+                                            ? () => setState(
+                                                  () => _targetCount--,
+                                                )
+                                            : null,
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        child: Text(
+                                          '$_targetCount×',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall,
+                                        ),
+                                      ),
+                                      ClayIconButton(
+                                        icon: LucideIcons.plus,
+                                        tooltip: 'Increase target',
+                                        size: 36,
+                                        onPressed: _targetCount < 20
+                                            ? () => setState(
+                                                  () => _targetCount++,
+                                                )
+                                            : null,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const Divider(height: 24),
+                            ],
+
+                            // 5. Repeat (Now supports Schedules, Routines & Recurring Deadlines!)
+                            Text(
+                              _type == ItemType.deadline
+                                  ? 'Recurring Deadline'
+                                  : 'Repeat',
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: _availableFrequencies
+                                  .map(
+                                    (f) => ClayChip(
+                                      label: f.label,
+                                      selected: _freq == f,
+                                      color: accent,
+                                      onTap: () => setState(() {
+                                        _freq = f;
+                                        if (f == RepeatFrequency.biweekly &&
+                                            _repeatInterval < 2) {
+                                          _repeatInterval = 2;
+                                        } else if (f == RepeatFrequency.none) {
+                                          _repeatEndDate = null;
+                                          _repeatCount = null;
+                                        }
+                                      }),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                            if (_freq == RepeatFrequency.timesPerWeek) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Weekly quota:',
+                                    style:
+                                        Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  ClayIconButton(
+                                    icon: LucideIcons.minus,
+                                    tooltip: 'Fewer days',
+                                    size: 36,
+                                    onPressed: _timesPerWeek > 1
+                                        ? () => setState(() => _timesPerWeek--)
+                                        : null,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Text(
+                                      '$_timesPerWeek× / wk',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                  ),
+                                  ClayIconButton(
+                                    icon: LucideIcons.plus,
+                                    tooltip: 'More days',
+                                    size: 36,
+                                    onPressed: _timesPerWeek < 7
+                                        ? () => setState(() => _timesPerWeek++)
+                                        : null,
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (_freq == RepeatFrequency.nthWeekday) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 7,
+                                runSpacing: 7,
+                                children: const [
+                                  (1, '1st'),
+                                  (2, '2nd'),
+                                  (3, '3rd'),
+                                  (4, '4th'),
+                                  (-1, 'Last'),
+                                ].map((pair) {
+                                  return ClayChip(
+                                    label: pair.$2,
+                                    selected: _nthWeek == pair.$1,
+                                    color: accent,
+                                    onTap: () =>
+                                        setState(() => _nthWeek = pair.$1),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                            if (_freq != RepeatFrequency.none &&
+                                _freq != RepeatFrequency.weekdays &&
+                                _freq != RepeatFrequency.timesPerWeek &&
+                                _freq != RepeatFrequency.nthWeekday) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Every',
+                                    style:
+                                        Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  ClayIconButton(
+                                    icon: LucideIcons.minus,
+                                    tooltip: 'Decrease interval',
+                                    size: 36,
+                                    onPressed: _repeatInterval > 1
+                                        ? () => setState(
+                                              () => _repeatInterval--,
+                                            )
+                                        : null,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Text(
+                                      '$_repeatInterval',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium,
+                                    ),
+                                  ),
+                                  ClayIconButton(
+                                    icon: LucideIcons.plus,
+                                    tooltip: 'Increase interval',
+                                    size: 36,
+                                    onPressed: _repeatInterval < 12
+                                        ? () => setState(
+                                              () => _repeatInterval++,
+                                            )
+                                        : null,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    _freq == RepeatFrequency.daily
+                                        ? (_repeatInterval == 1
+                                            ? 'day'
+                                            : 'days')
+                                        : _freq == RepeatFrequency.monthly
+                                            ? (_repeatInterval == 1
+                                                ? 'month'
+                                                : 'months')
+                                            : _freq == RepeatFrequency.yearly
+                                                ? (_repeatInterval == 1
+                                                    ? 'year'
+                                                    : 'years')
+                                                : (_repeatInterval == 1
+                                                    ? 'week'
+                                                    : 'weeks'),
+                                    style:
+                                        Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (_freq == RepeatFrequency.weekly ||
+                                _freq == RepeatFrequency.biweekly ||
+                                _freq == RepeatFrequency.nthWeekday ||
+                                _freq == RepeatFrequency.custom) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: const [
+                                  (1, 'Mon'),
+                                  (2, 'Tue'),
+                                  (3, 'Wed'),
+                                  (4, 'Thu'),
+                                  (5, 'Fri'),
+                                  (6, 'Sat'),
+                                  (7, 'Sun'),
+                                ].map((pair) {
+                                  final active = _weekdays.contains(pair.$1);
+                                  return ClayChip(
+                                    label: pair.$2,
+                                    selected: active,
+                                    color: accent,
+                                    onTap: () {
+                                      setState(() {
+                                        if (_freq ==
+                                            RepeatFrequency.nthWeekday) {
+                                          _weekdays = [pair.$1];
+                                        } else if (active) {
+                                          _weekdays.remove(pair.$1);
+                                        } else {
+                                          _weekdays.add(pair.$1);
+                                        }
+                                      });
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                            if (_freq != RepeatFrequency.none) ...[
+                              const SizedBox(height: 8),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                leading: Icon(LucideIcons.calendarOff,
+                                    size: 17, color: accent),
+                                title: Text(
+                                  _repeatEndDate == null
+                                      ? 'Repeat ends: Never'
+                                      : 'Repeat ends: ${DateFormat('d MMM yyyy').format(_repeatEndDate!)}',
+                                ),
+                                trailing: _repeatEndDate != null
+                                    ? IconButton(
+                                        icon:
+                                            const Icon(LucideIcons.x, size: 16),
+                                        onPressed: () => setState(
+                                            () => _repeatEndDate = null),
+                                      )
+                                    : const Icon(LucideIcons.chevronRight,
+                                        size: 16),
+                                onTap: () async {
+                                  final picked = await showDatePicker(
+                                    context: context,
+                                    useRootNavigator: false,
+                                    initialDate: _repeatEndDate ??
+                                        _primaryDate
+                                            .add(const Duration(days: 60)),
+                                    firstDate: _primaryDate,
+                                    lastDate: DateTime(2036),
+                                  );
+                                  if (picked != null) {
+                                    setState(() => _repeatEndDate = picked);
+                                  }
+                                },
+                              ),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Stop after count:',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ClayChip(
+                                    label: '∞',
+                                    selected: _repeatCount == null,
+                                    color: accent,
+                                    onTap: () =>
+                                        setState(() => _repeatCount = null),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  for (final c in const [5, 10, 14]) ...[
+                                    ClayChip(
+                                      label: '$c×',
+                                      selected: _repeatCount == c,
+                                      color: accent,
+                                      onTap: () =>
+                                          setState(() => _repeatCount = c),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+
                             if (_type == ItemType.deadline) ...[
                               ListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -1209,6 +1742,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                               ),
                               const Divider(height: 16),
                             ],
+
                             Text('Priority',
                                 style: Theme.of(context).textTheme.labelLarge),
                             const SizedBox(height: 8),
@@ -1240,7 +1774,8 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                   const Spacer(),
                                   TextButton.icon(
                                     onPressed: _addSubtaskDialog,
-                                    icon: const Icon(LucideIcons.plus, size: 15),
+                                    icon:
+                                        const Icon(LucideIcons.plus, size: 15),
                                     label: const Text('Add'),
                                   ),
                                 ],
@@ -1263,8 +1798,8 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                   ),
                                   title: Text(s.title),
                                   trailing: IconButton(
-                                    icon:
-                                        const Icon(LucideIcons.trash2, size: 15),
+                                    icon: const Icon(LucideIcons.trash2,
+                                        size: 15),
                                     onPressed: () => setState(() => _subtasks
                                         .removeWhere((e) => e.id == s.id)),
                                   ),
@@ -1281,8 +1816,8 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                   const Spacer(),
                                   TextButton.icon(
                                     onPressed: _addRoutineStepDialog,
-                                    icon:
-                                        const Icon(LucideIcons.timer, size: 15),
+                                    icon: const Icon(LucideIcons.timer,
+                                        size: 15),
                                     label: const Text('Add step'),
                                   ),
                                 ],
@@ -1294,8 +1829,8 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                   title: Text(st.title),
                                   subtitle: Text(st.formattedDuration),
                                   trailing: IconButton(
-                                    icon:
-                                        const Icon(LucideIcons.trash2, size: 15),
+                                    icon: const Icon(LucideIcons.trash2,
+                                        size: 15),
                                     onPressed: () => setState(() =>
                                         _routineSteps
                                             .removeWhere((e) => e.id == st.id)),
@@ -1365,9 +1900,8 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                   Expanded(
                     flex: 2,
                     child: ClayButton(
-                      label: widget.existing == null
-                          ? 'Save Entry'
-                          : 'Update Entry',
+                      label:
+                          widget.existing == null ? 'Save Dot' : 'Update Dot',
                       icon: LucideIcons.check,
                       color: accent,
                       expanded: true,

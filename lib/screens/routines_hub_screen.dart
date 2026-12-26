@@ -11,6 +11,7 @@ import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
+import 'weekly_rhythm_screen.dart';
 
 /// Routines Consistency Heatmap, Streaks & Step Timers.
 class RoutinesHubScreen extends StatelessWidget {
@@ -132,10 +133,126 @@ class RoutinesHubScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
 
+                  // Weekly Ceramic Rhythm Constellation ("Dotaro Wrapped") Card
+                  Builder(
+                    builder: (wrapCtx) => ClayCard(
+                      borderRadius: 24,
+                      elevation: 0.8,
+                      surfaceColor: p.scheduleCard,
+                      accentColor: p.schedule,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      onTap: () => WeeklyRhythmScreen.open(
+                        wrapCtx,
+                        controller: controller,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: p.schedule.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(
+                              LucideIcons.sparkles,
+                              size: 20,
+                              color: p.schedule,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Weekly Ceramic Rhythm Card',
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'View & share your 7-day dot constellation trail',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            LucideIcons.chevronRight,
+                            size: 18,
+                            color: p.schedule,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // Peak Rhythm Insight Card (data-driven from real completion times)
+                  if (controller.peakRhythm != null) ...[
+                    const SizedBox(height: 12),
+                    ClayCard(
+                      borderRadius: 24,
+                      elevation: 0.65,
+                      surfaceColor: p.sunshineCard,
+                      accentColor: p.sunshine,
+                      padding: const EdgeInsets.all(15),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: p.sunshine.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              LucideIcons.compass,
+                              size: 18,
+                              color: p.warning,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'PEAK RHYTHM INSIGHT',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelSmall
+                                      ?.copyWith(
+                                        color: p.warning,
+                                        letterSpacing: 0.9,
+                                      ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  controller.peakRhythm!.summary,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(color: p.textPrimary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 16),
+
                   // Ceramic Studio Shelf — Zero-Guilt Cumulative Keepsakes
                   _CeramicStudioShelf(
                     routineCompletions: controller.lifetimeRoutineCompletions,
                     focusMinutes: controller.lifetimeFocusMinutes,
+                    firedVessels: controller.firedVesselsCount,
                   ),
                   const SizedBox(height: 22),
 
@@ -156,6 +273,14 @@ class RoutinesHubScreen extends StatelessWidget {
                     ...routines.map((r) {
                       final stats = controller.streakFor(r, today: now);
                       final todayState = controller.completionStateFor(r.id, now);
+                      final qtyProgress = controller.routineProgressFor(r.id, now);
+                      final masteryStage = stats.mastery60Reps >= 60
+                          ? 'Automatic'
+                          : (stats.mastery60Reps >= 35
+                              ? 'Rooted'
+                              : (stats.mastery60Reps >= 14
+                                  ? 'Sprouting'
+                                  : 'Seeding'));
 
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
@@ -190,7 +315,10 @@ class RoutinesHubScreen extends StatelessWidget {
                                             size: 14, color: p.routine),
                                         const SizedBox(width: 4),
                                         Text(
-                                          '${stats.currentStreak}d',
+                                          r.repeatRule.frequency ==
+                                                  RepeatFrequency.timesPerWeek
+                                              ? '${stats.weeklyDoneCount}/${r.repeatRule.timesPerWeek ?? 3} wk'
+                                              : '${stats.currentStreak}d',
                                           style: TextStyle(
                                             fontWeight: FontWeight.w800,
                                             color: p.routine,
@@ -216,11 +344,113 @@ class RoutinesHubScreen extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 8),
                                   _StatBadge(
-                                    label: 'Skip days',
-                                    value: '${stats.totalSkipped}',
+                                    label: 'Mastery',
+                                    value: '${stats.mastery60Reps}/60',
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 10),
+                              // 60-Repetition Habit Mastery Bar
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ClayProgressBar(
+                                      value: stats.mastery60Progress,
+                                      color: p.routine,
+                                      height: 6,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    masteryStage,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: p.routine,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                              // Quantity Routine Ceramic Bead Stepper
+                              if (r.isQuantityRoutine) ...[
+                                const SizedBox(height: 12),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.clayWell,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 5,
+                                          runSpacing: 5,
+                                          children: List.generate(
+                                            r.targetCount.clamp(2, 12),
+                                            (i) {
+                                              final filled = i < qtyProgress ||
+                                                  todayState ==
+                                                      CompletionState.done;
+                                              return Container(
+                                                width: 11,
+                                                height: 11,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: filled
+                                                      ? p.routine
+                                                      : p.claySurface,
+                                                  border: Border.all(
+                                                    color: filled
+                                                        ? p.routine
+                                                        : p.clayBorder,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                      ClayIconButton(
+                                        icon: LucideIcons.minus,
+                                        tooltip: 'Decrease count',
+                                        size: 34,
+                                        onPressed: qtyProgress > 0
+                                            ? () => controller
+                                                .stepRoutineProgress(r, -1,
+                                                    day: now)
+                                            : null,
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        child: Text(
+                                          '$qtyProgress/${r.targetCount}',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall,
+                                        ),
+                                      ),
+                                      ClayIconButton(
+                                        icon: LucideIcons.plus,
+                                        tooltip: 'Add one',
+                                        size: 34,
+                                        filled: true,
+                                        color: p.routine,
+                                        onPressed: () => controller
+                                            .stepRoutineProgress(r, 1,
+                                                day: now),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 14),
                               Wrap(
                                 spacing: 8,
@@ -307,10 +537,12 @@ class _CeramicStudioShelf extends StatelessWidget {
   const _CeramicStudioShelf({
     required this.routineCompletions,
     required this.focusMinutes,
+    this.firedVessels = 0,
   });
 
   final int routineCompletions;
   final int focusMinutes;
+  final int firedVessels;
 
   @override
   Widget build(BuildContext context) {
@@ -410,7 +642,7 @@ class _CeramicStudioShelf extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Cumulative keepsakes — never lost on a rest day ($routineCompletions routines · ${focusMinutes}m focus).',
+            'Cumulative keepsakes — never lost on a rest day ($routineCompletions routines · ${focusMinutes}m focus · $firedVessels ${firedVessels == 1 ? 'vessel' : 'vessels'} fired).',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 14),

@@ -1,6 +1,35 @@
 import SwiftUI
 import WidgetKit
 
+#if canImport(AppIntents)
+import AppIntents
+#endif
+
+#if canImport(AppIntents)
+@available(iOS 17.0, *)
+struct ToggleRoutineIntent: AppIntent {
+  static var title: LocalizedStringResource = "Toggle Daily Routine"
+  static var description = IntentDescription("Checks off or unchecks a Dotaro routine directly from your Home Screen.")
+
+  @Parameter(title: "Routine ID")
+  var routineId: String
+
+  init() {
+    self.routineId = ""
+  }
+
+  init(routineId: String) {
+    self.routineId = routineId
+  }
+
+  func perform() async throws -> some IntentResult {
+    DotaroSharedStore.enqueueToggledRoutine(id: routineId)
+    WidgetCenter.shared.reloadAllTimelines()
+    return .result()
+  }
+}
+#endif
+
 // MARK: - Shared Timeline Entry & Provider
 
 @available(iOS 16.2, *)
@@ -409,24 +438,7 @@ struct DotaroChecklistWidgetView: View {
       } else {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(snap.checklistRows.prefix(4)) { r in
-            HStack(spacing: 8) {
-              Image(systemName: r.done ? "checkmark.square.fill" : "square")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(p.routine)
-
-              Text(r.title)
-                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(r.done ? p.textMuted : p.textPrimary)
-                .strikethrough(r.done)
-                .lineLimit(1)
-
-              Spacer(minLength: 6)
-
-              Text(r.subtitle)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .foregroundStyle(p.routine)
-                .lineLimit(1)
-            }
+            routineRowView(r, palette: p)
           }
         }
       }
@@ -444,6 +456,40 @@ struct DotaroChecklistWidgetView: View {
       )
     }
     .widgetURL(URL(string: "dotaro://today"))
+  }
+
+  @ViewBuilder
+  private func routineRowView(_ r: DotaroWidgetRow, palette p: DotaroPalette) -> some View {
+    let content = HStack(spacing: 8) {
+      Image(systemName: r.done ? "checkmark.circle.fill" : "circle")
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(p.routine)
+
+      Text(r.title)
+        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(r.done ? p.textMuted : p.textPrimary)
+        .strikethrough(r.done)
+        .lineLimit(1)
+
+      Spacer(minLength: 6)
+
+      Text(r.subtitle)
+        .font(.system(size: 11, weight: .bold, design: .rounded))
+        .foregroundStyle(p.routine)
+        .lineLimit(1)
+    }
+    #if canImport(AppIntents)
+    if #available(iOS 17.0, *) {
+      Button(intent: ToggleRoutineIntent(routineId: r.id)) {
+        content
+      }
+      .buttonStyle(.plain)
+    } else {
+      content
+    }
+    #else
+    content
+    #endif
   }
 }
 

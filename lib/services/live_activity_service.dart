@@ -134,4 +134,18 @@ class LiveActivityService {
       await _channel.invokeMethod<bool>('endAll');
     } catch (_) {}
   }
+
+  /// Drains pending actions written by iOS 17+ Interactive Home Screen Widgets
+  /// (ToggleRoutineIntent) and Siri Shortcuts / Action Button (AddDotToInboxIntent,
+  /// StartDotaroFocusIntent) into the shared App Group container.
+  static Future<Map<String, dynamic>> drainPendingNativeActions() async {
+    if (!_isIosDevice) return const {};
+    try {
+      final raw = await _channel
+          .invokeMapMethod<String, dynamic>('drainPendingNativeActions');
+      return raw ?? const {};
+    } catch (_) {
+      return const {};
+    }
+  }
 }

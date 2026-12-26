@@ -21,6 +21,76 @@ enum DailyEnergyLevel {
   }
 }
 
+enum ItemTag {
+  work('work', 'Work'),
+  study('study', 'Study'),
+  personal('personal', 'Personal'),
+  health('health', 'Health');
+
+  const ItemTag(this.key, this.label);
+  final String key;
+  final String label;
+
+  static ItemTag? fromKey(String? key) {
+    if (key == null || key.isEmpty) return null;
+    for (final t in ItemTag.values) {
+      if (t.key == key) return t;
+    }
+    return null;
+  }
+}
+
+enum FocusMediaPlatform {
+  youtube('youtube', 'YouTube'),
+  spotify('spotify', 'Spotify'),
+  soundcloud('soundcloud', 'SoundCloud'),
+  stream('stream', 'Direct Stream'),
+  local('local', 'Local Audio');
+
+  const FocusMediaPlatform(this.key, this.label);
+  final String key;
+  final String label;
+
+  static FocusMediaPlatform fromKey(String? key) =>
+      FocusMediaPlatform.values.firstWhere(
+        (e) => e.key == key,
+        orElse: () => FocusMediaPlatform.stream,
+      );
+}
+
+@immutable
+class FocusMediaLink {
+  const FocusMediaLink({
+    required this.id,
+    required this.title,
+    required this.url,
+    required this.platform,
+    this.subtitle = '',
+  });
+
+  final String id;
+  final String title;
+  final String url;
+  final FocusMediaPlatform platform;
+  final String subtitle;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'url': url,
+        'platform': platform.key,
+        'subtitle': subtitle,
+      };
+
+  factory FocusMediaLink.fromJson(Map<String, dynamic> json) => FocusMediaLink(
+        id: json['id'] as String? ?? '',
+        title: json['title'] as String? ?? 'Saved Audio',
+        url: json['url'] as String? ?? '',
+        platform: FocusMediaPlatform.fromKey(json['platform'] as String?),
+        subtitle: json['subtitle'] as String? ?? '',
+      );
+}
+
 enum ItemType {
   schedule('schedule', 'Schedule'),
   deadline('deadline', 'Deadline'),
@@ -73,6 +143,9 @@ enum RepeatFrequency {
   weekly('weekly', 'Weekly'),
   biweekly('biweekly', 'Alternating weeks'),
   monthly('monthly', 'Monthly'),
+  yearly('yearly', 'Yearly'),
+  nthWeekday('nthWeekday', 'Nth weekday'),
+  timesPerWeek('timesPerWeek', 'X times / wk'),
   custom('custom', 'Custom days');
 
   const RepeatFrequency(this.key, this.label);
@@ -93,34 +166,93 @@ class RepeatRule {
     this.interval = 1,
     this.weekdays = const [],
     this.endDate,
+    this.count,
+    this.nthWeek,
+    this.timesPerWeek,
+    this.exceptionDates = const [],
   });
 
   final RepeatFrequency frequency;
   final int interval; // e.g. 2 for alternating weeks
   final List<int> weekdays; // DateTime.monday (1) .. DateTime.sunday (7)
   final DateTime? endDate;
+  final int? count; // Optional max occurrence count (e.g. repeat 10 times)
+  final int? nthWeek; // 1..4 or -1 (last weekday of month)
+  final int? timesPerWeek; // 1..7 flexible weekly quota for routines
+  final List<String> exceptionDates; // YYYY-MM-DD skipped single occurrences
 
   bool get isRepeating => frequency != RepeatFrequency.none;
 
+  RepeatRule copyWith({
+    RepeatFrequency? frequency,
+    int? interval,
+    List<int>? weekdays,
+    DateTime? endDate,
+    bool clearEndDate = false,
+    int? count,
+    bool clearCount = false,
+    int? nthWeek,
+    int? timesPerWeek,
+    List<String>? exceptionDates,
+  }) =>
+      RepeatRule(
+        frequency: frequency ?? this.frequency,
+        interval: interval ?? this.interval,
+        weekdays: weekdays ?? this.weekdays,
+        endDate: clearEndDate ? null : (endDate ?? this.endDate),
+        count: clearCount ? null : (count ?? this.count),
+        nthWeek: nthWeek ?? this.nthWeek,
+        timesPerWeek: timesPerWeek ?? this.timesPerWeek,
+        exceptionDates: exceptionDates ?? this.exceptionDates,
+      );
+
   String get summary {
+    String base;
     switch (frequency) {
       case RepeatFrequency.none:
         return 'One-time';
       case RepeatFrequency.daily:
-        return interval <= 1 ? 'Daily' : 'Every $interval days';
+        base = interval <= 1 ? 'Daily' : 'Every $interval days';
       case RepeatFrequency.weekdays:
-        return 'Mon–Fri';
+        base = 'Mon–Fri';
       case RepeatFrequency.weekly:
-        return _weekdayLabel('Weekly');
+        base = _weekdayLabel(interval > 1 ? 'Every $interval wks' : 'Weekly');
       case RepeatFrequency.biweekly:
-        return _weekdayLabel('Every 2 weeks');
+        base = _weekdayLabel('Every 2 weeks');
       case RepeatFrequency.monthly:
-        return 'Monthly';
+        base = interval <= 1 ? 'Monthly' : 'Every $interval mos';
+      case RepeatFrequency.yearly:
+        base = interval <= 1 ? 'Yearly' : 'Every $interval yrs';
+      case RepeatFrequency.nthWeekday:
+        final ord = switch (nthWeek ?? 1) {
+          1 => '1st',
+          2 => '2nd',
+          3 => '3rd',
+          4 => '4th',
+          _ => 'Last',
+        };
+        const names = {
+          1: 'Mon',
+          2: 'Tue',
+          3: 'Wed',
+          4: 'Thu',
+          5: 'Fri',
+          6: 'Sat',
+          7: 'Sun',
+        };
+        final wd = weekdays.isNotEmpty ? (names[weekdays.first] ?? 'day') : 'day';
+        base = '$ord $wd monthly';
+      case RepeatFrequency.timesPerWeek:
+        base = '${(timesPerWeek ?? 3).clamp(1, 7)}× / week';
       case RepeatFrequency.custom:
-        return _weekdayLabel(
+        base = _weekdayLabel(
           interval > 1 ? 'Every $interval wks' : 'Custom',
         );
     }
+    if (count != null && count! > 0) {
+      return '$base · ${count!}×';
+    }
+    return base;
   }
 
   String _weekdayLabel(String prefix) {
@@ -144,6 +276,10 @@ class RepeatRule {
         'interval': interval,
         'weekdays': weekdays,
         if (endDate != null) 'endDate': endDate!.toIso8601String(),
+        if (count != null) 'count': count,
+        if (nthWeek != null) 'nthWeek': nthWeek,
+        if (timesPerWeek != null) 'timesPerWeek': timesPerWeek,
+        if (exceptionDates.isNotEmpty) 'exceptionDates': exceptionDates,
       };
 
   factory RepeatRule.fromJson(Map<String, dynamic> json) {
@@ -155,6 +291,10 @@ class RepeatRule {
         .map((e) => (e as num).toInt())
         .where((d) => d >= 1 && d <= 7)
         .toList();
+    final rawEx = (json['exceptionDates'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
     return RepeatRule(
       frequency: freq,
       interval: effectiveInterval < 1 ? 1 : effectiveInterval,
@@ -162,6 +302,10 @@ class RepeatRule {
       endDate: json['endDate'] != null
           ? DateTime.tryParse(json['endDate'] as String)
           : null,
+      count: (json['count'] as num?)?.toInt(),
+      nthWeek: (json['nthWeek'] as num?)?.toInt(),
+      timesPerWeek: (json['timesPerWeek'] as num?)?.toInt(),
+      exceptionDates: rawEx,
     );
   }
 
@@ -332,6 +476,11 @@ class TempoItemModel {
     this.attachments = const [],
     this.locationReminder,
     this.externalCalendarId,
+    this.isAllDay = false,
+    this.reminderOffsetsMinutes,
+    this.tag,
+    this.bufferMinutes = 0,
+    this.targetCount = 1,
     required this.updatedAt,
     this.deletedAt,
   });
@@ -354,11 +503,31 @@ class TempoItemModel {
   final List<ItemAttachment> attachments;
   final LocationReminder? locationReminder;
   final String? externalCalendarId;
+
+  /// All-day schedule/event (no specific clock hour).
+  final bool isAllDay;
+
+  /// Per-item reminder offsets in minutes before start/due.
+  /// `null` = smart defaults, `[]` = muted/silent, `[120, 15, 0]` = custom multi-alerts.
+  final List<int>? reminderOffsetsMinutes;
+
+  /// Lightweight ceramic lens tag (`work`, `study`, `personal`, `health`).
+  final String? tag;
+
+  /// Optional prep/travel transition buffer in minutes (0, 10, 15).
+  final int bufferMinutes;
+
+  /// Target daily count for Quantity Routines (1 = binary, >1 = e.g. 8 glasses).
+  final int targetCount;
+
   final DateTime updatedAt;
   final DateTime? deletedAt;
 
   bool get isDeleted => deletedAt != null;
   bool get isDone => status == ItemStatus.done;
+  bool get isMuted =>
+      reminderOffsetsMinutes != null && reminderOffsetsMinutes!.isEmpty;
+  bool get isQuantityRoutine => type == ItemType.routine && targetCount > 1;
 
   /// Undated Brain Dump Inbox item (captured quickly without a date/time yet).
   bool get isInbox =>
@@ -370,6 +539,7 @@ class TempoItemModel {
 
   /// Items anchored at 17:00 or later belong to the quiet "This Evening" fold.
   bool get isEveningItem {
+    if (isAllDay) return false;
     final t = primaryTime;
     return t != null && t.hour >= 17;
   }
@@ -412,6 +582,13 @@ class TempoItemModel {
     LocationReminder? locationReminder,
     bool clearLocationReminder = false,
     String? externalCalendarId,
+    bool? isAllDay,
+    List<int>? reminderOffsetsMinutes,
+    bool clearReminderOffsets = false,
+    String? tag,
+    bool clearTag = false,
+    int? bufferMinutes,
+    int? targetCount,
     DateTime? updatedAt,
     DateTime? deletedAt,
     bool clearDeletedAt = false,
@@ -438,9 +615,80 @@ class TempoItemModel {
           ? null
           : (locationReminder ?? this.locationReminder),
       externalCalendarId: externalCalendarId ?? this.externalCalendarId,
+      isAllDay: isAllDay ?? this.isAllDay,
+      reminderOffsetsMinutes: clearReminderOffsets
+          ? null
+          : (reminderOffsetsMinutes ?? this.reminderOffsetsMinutes),
+      tag: clearTag ? null : (tag ?? this.tag),
+      bufferMinutes: bufferMinutes ?? this.bufferMinutes,
+      targetCount: targetCount ?? this.targetCount,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     );
+  }
+
+  /// Packs optional v2 metadata inside the existing `repeatRuleJson` column so
+  /// existing SQLite/WASM databases upgrade with zero schema migrations.
+  String encodeRepeatRuleWithMeta() {
+    final map = repeatRule.toJson();
+    final meta = <String, dynamic>{};
+    if (isAllDay) meta['allDay'] = true;
+    if (reminderOffsetsMinutes != null) {
+      meta['rem'] = reminderOffsetsMinutes;
+    }
+    if (tag != null && tag!.isNotEmpty) meta['tag'] = tag;
+    if (bufferMinutes > 0) meta['buf'] = bufferMinutes;
+    if (targetCount > 1) meta['target'] = targetCount;
+    if (meta.isNotEmpty) map['_meta'] = meta;
+    return jsonEncode(map);
+  }
+
+  static ({
+    RepeatRule rule,
+    bool isAllDay,
+    List<int>? reminderOffsetsMinutes,
+    String? tag,
+    int bufferMinutes,
+    int targetCount,
+  }) decodeRepeatRuleWithMeta(String raw) {
+    if (raw.trim().isEmpty || raw.trim() == '{}') {
+      return (
+        rule: const RepeatRule(),
+        isAllDay: false,
+        reminderOffsetsMinutes: null,
+        tag: null,
+        bufferMinutes: 0,
+        targetCount: 1,
+      );
+    }
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final rule = RepeatRule.fromJson(map);
+      final meta = map['_meta'] is Map
+          ? Map<String, dynamic>.from(map['_meta'] as Map)
+          : const <String, dynamic>{};
+      final rawRem = meta['rem'];
+      final rem = rawRem is List
+          ? rawRem.map((e) => (e as num).toInt()).toList()
+          : null;
+      return (
+        rule: rule,
+        isAllDay: meta['allDay'] as bool? ?? false,
+        reminderOffsetsMinutes: rem,
+        tag: meta['tag'] as String?,
+        bufferMinutes: ((meta['buf'] as num?)?.toInt() ?? 0).clamp(0, 120),
+        targetCount: ((meta['target'] as num?)?.toInt() ?? 1).clamp(1, 99),
+      );
+    } catch (_) {
+      return (
+        rule: const RepeatRule(),
+        isAllDay: false,
+        reminderOffsetsMinutes: null,
+        tag: null,
+        bufferMinutes: 0,
+        targetCount: 1,
+      );
+    }
   }
 
   Map<String, dynamic> toJson() => {
@@ -462,20 +710,43 @@ class TempoItemModel {
         'attachments': attachments.map((e) => e.toJson()).toList(),
         'locationReminder': locationReminder?.toJson(),
         'externalCalendarId': externalCalendarId,
+        if (isAllDay) 'isAllDay': true,
+        if (reminderOffsetsMinutes != null)
+          'reminderOffsetsMinutes': reminderOffsetsMinutes,
+        if (tag != null) 'tag': tag,
+        if (bufferMinutes > 0) 'bufferMinutes': bufferMinutes,
+        if (targetCount > 1) 'targetCount': targetCount,
         'updatedAt': updatedAt.toIso8601String(),
         'deletedAt': deletedAt?.toIso8601String(),
       };
 
   factory TempoItemModel.fromJson(Map<String, dynamic> json) {
     final repeatRaw = json['repeatRule'];
-    final RepeatRule rule;
+    RepeatRule rule;
+    bool metaAllDay = false;
+    List<int>? metaRem;
+    String? metaTag;
+    int metaBuf = 0;
+    int metaTarget = 1;
+
     if (repeatRaw is Map<String, dynamic>) {
       rule = RepeatRule.fromJson(repeatRaw);
     } else if (repeatRaw is String) {
-      rule = RepeatRule.decode(repeatRaw);
+      final decoded = decodeRepeatRuleWithMeta(repeatRaw);
+      rule = decoded.rule;
+      metaAllDay = decoded.isAllDay;
+      metaRem = decoded.reminderOffsetsMinutes;
+      metaTag = decoded.tag;
+      metaBuf = decoded.bufferMinutes;
+      metaTarget = decoded.targetCount;
     } else {
       rule = const RepeatRule();
     }
+
+    final rawRem = json['reminderOffsetsMinutes'];
+    final rem = rawRem is List
+        ? rawRem.map((e) => (e as num).toInt()).toList()
+        : metaRem;
 
     return TempoItemModel(
       id: json['id'] as String,
@@ -518,6 +789,13 @@ class TempoItemModel {
             )
           : null,
       externalCalendarId: json['externalCalendarId'] as String?,
+      isAllDay: json['isAllDay'] as bool? ?? metaAllDay,
+      reminderOffsetsMinutes: rem,
+      tag: json['tag'] as String? ?? metaTag,
+      bufferMinutes:
+          ((json['bufferMinutes'] as num?)?.toInt() ?? metaBuf).clamp(0, 120),
+      targetCount:
+          ((json['targetCount'] as num?)?.toInt() ?? metaTarget).clamp(1, 99),
       updatedAt: json['updatedAt'] != null
           ? (DateTime.tryParse(json['updatedAt'] as String) ?? DateTime.now())
           : DateTime.now(),
@@ -705,7 +983,15 @@ class AppSettings {
     this.dailyEnergyKey = '',
     this.dailyEnergyDateKey = '',
     this.eveningShutdownDateKey = '',
+    this.morningPlanDateKey = '',
     this.focusSoundscape = 'off',
+    this.ambientVolume = 0.55,
+    this.dailyCapacityMinutes = 360,
+    this.hapticPulseEnabled = true,
+    this.selectedRadioStationId = '',
+    this.savedFocusLinks = const [],
+    this.dailyEnergyHistory = const {},
+    this.routineProgressCounts = const {},
   });
 
   final ThemeMode themeMode;
@@ -739,9 +1025,20 @@ class AppSettings {
   final String dailyEnergyKey;
   final String dailyEnergyDateKey;
   final String eveningShutdownDateKey;
+  final String morningPlanDateKey;
   final String focusSoundscape;
+  final double ambientVolume;
+  final int dailyCapacityMinutes;
+  final bool hapticPulseEnabled;
+  final String selectedRadioStationId;
+  final List<FocusMediaLink> savedFocusLinks;
+  final Map<String, String> dailyEnergyHistory;
+  final Map<String, int> routineProgressCounts;
 
   DailyEnergyLevel? energyForDateKey(String todayKey) {
+    if (dailyEnergyHistory.containsKey(todayKey)) {
+      return DailyEnergyLevel.fromKey(dailyEnergyHistory[todayKey]);
+    }
     if (dailyEnergyDateKey != todayKey) return null;
     return DailyEnergyLevel.fromKey(dailyEnergyKey);
   }
@@ -750,6 +1047,7 @@ class AppSettings {
       energyForDateKey(todayKey) == DailyEnergyLevel.gentle;
 
   bool hasShutdownFor(String todayKey) => eveningShutdownDateKey == todayKey;
+  bool hasMorningPlanFor(String todayKey) => morningPlanDateKey == todayKey;
 
   bool get hasSupabaseConfig =>
       supabaseUrl.trim().isNotEmpty && supabaseAnonKey.trim().isNotEmpty;
@@ -790,7 +1088,15 @@ class AppSettings {
     String? dailyEnergyKey,
     String? dailyEnergyDateKey,
     String? eveningShutdownDateKey,
+    String? morningPlanDateKey,
     String? focusSoundscape,
+    double? ambientVolume,
+    int? dailyCapacityMinutes,
+    bool? hapticPulseEnabled,
+    String? selectedRadioStationId,
+    List<FocusMediaLink>? savedFocusLinks,
+    Map<String, String>? dailyEnergyHistory,
+    Map<String, int>? routineProgressCounts,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -831,7 +1137,17 @@ class AppSettings {
       dailyEnergyDateKey: dailyEnergyDateKey ?? this.dailyEnergyDateKey,
       eveningShutdownDateKey:
           eveningShutdownDateKey ?? this.eveningShutdownDateKey,
+      morningPlanDateKey: morningPlanDateKey ?? this.morningPlanDateKey,
       focusSoundscape: focusSoundscape ?? this.focusSoundscape,
+      ambientVolume: ambientVolume ?? this.ambientVolume,
+      dailyCapacityMinutes: dailyCapacityMinutes ?? this.dailyCapacityMinutes,
+      hapticPulseEnabled: hapticPulseEnabled ?? this.hapticPulseEnabled,
+      selectedRadioStationId:
+          selectedRadioStationId ?? this.selectedRadioStationId,
+      savedFocusLinks: savedFocusLinks ?? this.savedFocusLinks,
+      dailyEnergyHistory: dailyEnergyHistory ?? this.dailyEnergyHistory,
+      routineProgressCounts:
+          routineProgressCounts ?? this.routineProgressCounts,
     );
   }
 
@@ -857,6 +1173,11 @@ class AppSettings {
         'phoneFrameOnWeb': phoneFrameOnWeb,
         'soundEffectsEnabled': soundEffectsEnabled,
         'focusSoundscape': focusSoundscape,
+        'ambientVolume': ambientVolume,
+        'dailyCapacityMinutes': dailyCapacityMinutes,
+        'hapticPulseEnabled': hapticPulseEnabled,
+        'selectedRadioStationId': selectedRadioStationId,
+        'savedFocusLinks': savedFocusLinks.map((e) => e.toJson()).toList(),
       };
 
   Map<String, dynamic> toJson() => {
@@ -874,6 +1195,9 @@ class AppSettings {
         'dailyEnergyKey': dailyEnergyKey,
         'dailyEnergyDateKey': dailyEnergyDateKey,
         'eveningShutdownDateKey': eveningShutdownDateKey,
+        'morningPlanDateKey': morningPlanDateKey,
+        'dailyEnergyHistory': dailyEnergyHistory,
+        'routineProgressCounts': routineProgressCounts,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -881,6 +1205,21 @@ class AppSettings {
       (e) => e.name == json['themeMode'],
       orElse: () => ThemeMode.light,
     );
+    final savedLinks = (json['savedFocusLinks'] as List<dynamic>? ?? [])
+        .map((e) => FocusMediaLink.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    final energyHist = <String, String>{};
+    if (json['dailyEnergyHistory'] is Map) {
+      (json['dailyEnergyHistory'] as Map).forEach((k, v) {
+        if (k is String && v is String) energyHist[k] = v;
+      });
+    }
+    final progCounts = <String, int>{};
+    if (json['routineProgressCounts'] is Map) {
+      (json['routineProgressCounts'] as Map).forEach((k, v) {
+        if (k is String && v is num) progCounts[k] = v.toInt();
+      });
+    }
     return AppSettings(
       themeMode: tm,
       themePreset: json['themePreset'] as String? ?? 'candySky',
@@ -923,7 +1262,18 @@ class AppSettings {
       dailyEnergyKey: json['dailyEnergyKey'] as String? ?? '',
       dailyEnergyDateKey: json['dailyEnergyDateKey'] as String? ?? '',
       eveningShutdownDateKey: json['eveningShutdownDateKey'] as String? ?? '',
+      morningPlanDateKey: json['morningPlanDateKey'] as String? ?? '',
       focusSoundscape: json['focusSoundscape'] as String? ?? 'off',
+      ambientVolume:
+          ((json['ambientVolume'] as num?)?.toDouble() ?? 0.55).clamp(0.0, 1.0),
+      dailyCapacityMinutes:
+          ((json['dailyCapacityMinutes'] as num?)?.toInt() ?? 360)
+              .clamp(120, 720),
+      hapticPulseEnabled: json['hapticPulseEnabled'] as bool? ?? true,
+      selectedRadioStationId: json['selectedRadioStationId'] as String? ?? '',
+      savedFocusLinks: savedLinks,
+      dailyEnergyHistory: energyHist,
+      routineProgressCounts: progCounts,
     );
   }
 }

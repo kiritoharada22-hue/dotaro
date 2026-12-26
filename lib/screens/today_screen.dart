@@ -1,4 +1,5 @@
 ﻿import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
@@ -18,12 +19,18 @@ import 'evening_shutdown_sheet.dart';
 import 'focus_screen.dart';
 import 'inbox_triage_screen.dart';
 import 'item_detail_screen.dart';
+import 'morning_plan_screen.dart';
 import 'routines_hub_screen.dart';
 
-/// Editorial 3-Layer Warm Ceramic Today Screen:
-/// 1. Airy Header (date + greeting + quiet porcelain progress pill)
-/// 2. ONE Sculptural "Now" Stage (advances cleanly on Done; cross-morphs with Holiday Island)
-/// 3. Breathable Rhythm List (Timeline, Scoped Deadlines + Overdue Triage, Daily Routines)
+/// Boutique Editorial Satin-Porcelain Today Screen (Zero Card Soup!):
+/// 1. Airy Swiss-Japanese Header (bold Outfit date + 3 minimal top-right orbs:
+///    Inbox, Plan/Wind-Down, & live circular Progress Ring)
+/// 2. ONE Sculptural Focal Artifact — The **Dotaro Day Ribbon Stage**:
+///    a live translucent silk-glass thread connecting today's 3D ceramic beads
+///    directly echoing the Dotaro brand icon, paired with today's Next Up dot,
+///    Obsidian Focus pill, Done orb, and a whisper-clean Energy + Capacity bar
+/// 3. Seamless Grouped Satin-Porcelain Lists (`PorcelainGroupedList`) separated
+///    by 0.7px inset hairlines — zero stacked-boxes clutter!
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key, required this.controller});
 
@@ -39,7 +46,6 @@ class _TodayScreenState extends State<TodayScreen> {
   bool _showLaterDeadlines = false;
   bool _showEveningItems = false;
   bool _showRestingItems = false;
-  bool _editingEnergy = false;
 
   @override
   void initState() {
@@ -58,16 +64,25 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _handleDoneWithUndo(TempoItemModel item) async {
     final prevState = widget.controller.completionStateFor(item.id, _now);
     final prevStatus = item.status;
+    final isRecurringDeadline =
+        item.type == ItemType.deadline && item.repeatRule.isRepeating;
     await widget.controller.markItemDone(item, day: _now);
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Updated "${item.title}"'),
+        content: Text(
+          isRecurringDeadline
+              ? 'Completed "${item.title}" · advanced to next cycle'
+              : 'Updated "${item.title}"',
+        ),
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () async {
-            if (item.type == ItemType.routine || item.repeatRule.isRepeating) {
+            if (isRecurringDeadline) {
+              await widget.controller.saveItem(item);
+            } else if (item.type == ItemType.routine ||
+                item.repeatRule.isRepeating) {
               if (prevState == null) {
                 await widget.controller
                     .setItemDoneExplicit(item, done: false, day: _now);
@@ -160,24 +175,22 @@ class _TodayScreenState extends State<TodayScreen> {
     );
   }
 
-  String _greeting() {
-    final h = _now.hour;
-    if (h < 12) return 'Good morning';
-    if (h < 17) return 'Good afternoon';
-    return 'Good evening';
+  Future<void> _cycleEnergy(DailyEnergyLevel? current) async {
+    SoundHaptics.tap();
+    final next = switch (current) {
+      null => DailyEnergyLevel.high,
+      DailyEnergyLevel.high => DailyEnergyLevel.steady,
+      DailyEnergyLevel.steady => DailyEnergyLevel.gentle,
+      DailyEnergyLevel.gentle => DailyEnergyLevel.high,
+    };
+    await widget.controller.setDailyEnergy(next, now: _now);
   }
 
-  String _assetForType(String type) {
-    switch (type) {
-      case 'schedule':
-        return 'clay_schedule.png';
-      case 'deadline':
-        return 'clay_deadline.png';
-      case 'routine':
-        return 'clay_routine.png';
-      default:
-        return 'clay_schedule.png';
-    }
+  String _greeting() {
+    final h = _now.hour;
+    if (h < 12) return 'Morning';
+    if (h < 17) return 'Afternoon';
+    return 'Evening';
   }
 
   @override
@@ -212,7 +225,6 @@ class _TodayScreenState extends State<TodayScreen> {
         return a.dueAt!.compareTo(b.dueAt!);
       });
 
-    // Scoped Today Deadlines: overdue + due within 7 days + start-by active + done today
     final todayDeadlines = <TempoItemModel>[];
     final laterDeadlines = <TempoItemModel>[];
     for (final d in allDeadlines) {
@@ -223,8 +235,7 @@ class _TodayScreenState extends State<TodayScreen> {
         continue;
       }
       final dueSoon = !RepeatEngine.dateOnly(d.dueAt!).isAfter(sevenDaysOut);
-      final startByActive =
-          d.startByAt != null && !d.startByAt!.isAfter(_now);
+      final startByActive = d.startByAt != null && !d.startByAt!.isAfter(_now);
       if (dueSoon || startByActive) {
         todayDeadlines.add(d);
       } else {
@@ -257,9 +268,14 @@ class _TodayScreenState extends State<TodayScreen> {
     final todayEnergy = ctrl.energyFor(_now);
     final isGentleDay = todayEnergy == DailyEnergyLevel.gentle;
     final hasShutdownToday = settings.hasShutdownFor(todayKey);
+    final hasMorningPlanToday = settings.hasMorningPlanFor(todayKey);
+    final scheduledMinsToday = ctrl.scheduledMinutesForDay(_now);
+    final capacityMins = settings.dailyCapacityMinutes;
+    final capacityRatio =
+        capacityMins == 0 ? 0.0 : (scheduledMinsToday / capacityMins);
     final inboxCount = ctrl.inboxItems.length;
 
-    // Gentle Day folds low-priority active items into a zero-guilt "Resting for later" group
+    // Gentle Day folds low-priority active items cleanly
     final restingSchedules = <ScheduledOccurrence>[];
     final activeSchedules = <ScheduledOccurrence>[];
     for (final occ in schedulesToday) {
@@ -284,7 +300,7 @@ class _TodayScreenState extends State<TodayScreen> {
       }
     }
 
-    // Things 3–style "This Evening" split (items scheduled/due today at >= 17:00)
+    // "This Evening" split (>= 17:00)
     final daySchedules = <ScheduledOccurrence>[];
     final eveningSchedules = <ScheduledOccurrence>[];
     for (final occ in activeSchedules) {
@@ -336,7 +352,6 @@ class _TodayScreenState extends State<TodayScreen> {
         laterDeadlines.isEmpty &&
         routinesToday.isEmpty;
 
-    // Resolve the exact Next Up item computed by WidgetSyncService (skips completed schedules!)
     final nextUpItem = snapshot.nextUpItemId == null
         ? null
         : ctrl.items
@@ -344,235 +359,159 @@ class _TodayScreenState extends State<TodayScreen> {
             .firstOrNull;
 
     final heroColor = p.colorForType(snapshot.nextUpType);
-    final heroCardFill = p.cardFillForType(snapshot.nextUpType);
     final allDone =
         snapshot.totalCount > 0 && snapshot.doneCount >= snapshot.totalCount;
 
+    // Build live 3D beads for the Signature Dotaro Ribbon Stage
+    final ribbonBeads = <_DayBeadSpec>[];
+    for (final occ in schedulesToday) {
+      final done = occ.item.repeatRule.isRepeating
+          ? ctrl.completionStateFor(occ.item.id, _now) == CompletionState.done
+          : occ.item.isDone;
+      ribbonBeads.add(
+        _DayBeadSpec(
+          color: p.schedule,
+          done: done,
+          isFocal: occ.item.id == snapshot.nextUpItemId,
+        ),
+      );
+    }
+    for (final d in todayDeadlines.take(3)) {
+      ribbonBeads.add(
+        _DayBeadSpec(
+          color: p.deadline,
+          done: d.isDone,
+          isFocal: d.id == snapshot.nextUpItemId,
+        ),
+      );
+    }
+    for (final r in routinesToday.take(3)) {
+      final done = ctrl.completionStateFor(r.id, _now) == CompletionState.done;
+      ribbonBeads.add(
+        _DayBeadSpec(
+          color: p.routine,
+          done: done,
+          isFocal: r.id == snapshot.nextUpItemId,
+        ),
+      );
+    }
+    final displayBeads = ribbonBeads.take(7).toList();
+
+    final schedHours = scheduledMinsToday / 60.0;
+    final schedStr = schedHours == schedHours.roundToDouble()
+        ? '${schedHours.round()}h'
+        : '${schedHours.toStringAsFixed(1)}h';
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 142),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 136),
       children: [
         // -------------------------------------------------------------------
-        // LAYER 1: AIRY EDITORIAL HEADER
+        // 1. CRISP SWISS-JAPANESE EDITORIAL HEADER (Zero Stacked Banners!)
         // -------------------------------------------------------------------
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    DateFormat('EEEE, d MMM').format(_now).toUpperCase(),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    DateFormat('EEEE · d MMM').format(_now),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: p.textMuted,
-                          letterSpacing: 1.15,
+                          fontWeight: FontWeight.w600,
                         ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   Text(
                     _greeting(),
-                    style: Theme.of(context)
-                        .textTheme
-                        .displayLarge
-                        ?.copyWith(fontSize: 30),
+                    style: Theme.of(context).textTheme.displayLarge,
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            ClayCard(
-              borderRadius: 20,
-              surfaceColor: allDone ? p.routineCard : p.claySurface,
-              accentColor: allDone ? p.routine : null,
-              elevation: 0.7,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+            // Minimalist top-right studio action orbs
+            Builder(
+              builder: (inboxCtx) => Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: allDone ? p.routine : p.sunshine,
-                      shape: BoxShape.circle,
+                  ClayIconButton(
+                    icon: LucideIcons.inbox,
+                    tooltip: 'Brain Dump Inbox ($inboxCount)',
+                    size: 40,
+                    onPressed: () => InboxTriageScreen.open(
+                      inboxCtx,
+                      controller: ctrl,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  RollingClayCounter(
-                    value: snapshot.doneCount,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: allDone ? p.routine : p.textPrimary,
-                          fontWeight: FontWeight.w800,
+                  if (inboxCount > 0)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 16,
+                        height: 16,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: p.deadline,
+                          shape: BoxShape.circle,
                         ),
-                  ),
-                  Text(
-                    '/${snapshot.totalCount}',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: p.textMuted,
-                          fontWeight: FontWeight.w700,
+                        child: Text(
+                          '$inboxCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                  ),
+                      ),
+                    ),
                 ],
               ),
+            ),
+            const SizedBox(width: 8),
+            Builder(
+              builder: (ritualCtx) => ClayIconButton(
+                icon: !hasMorningPlanToday
+                    ? LucideIcons.sunrise
+                    : (hasShutdownToday
+                        ? LucideIcons.check
+                        : LucideIcons.moon),
+                tooltip: !hasMorningPlanToday
+                    ? 'Morning Plan'
+                    : 'Evening Shutdown',
+                size: 40,
+                iconColor: !hasMorningPlanToday
+                    ? p.sunshine
+                    : (hasShutdownToday ? p.routine : p.accent),
+                onPressed: () {
+                  if (!hasMorningPlanToday) {
+                    MorningPlanScreen.open(ritualCtx, controller: ctrl);
+                  } else {
+                    EveningShutdownScreen.open(ritualCtx, controller: ctrl);
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            // Live tactile progress ring pill
+            _ProgressRingBadge(
+              done: snapshot.doneCount,
+              total: snapshot.totalCount,
+              color: allDone ? p.routine : p.schedule,
             ),
           ],
         ),
 
-        // First-Run Sample Workspace Helper Pill (1-tap "Start fresh" or dismiss!)
-        if (settings.showSampleBanner && ctrl.items.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
-            decoration: BoxDecoration(
-              color: p.claySurface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: p.clayBorder),
-            ),
-            child: Row(
-              children: [
-                Icon(LucideIcons.sparkles, size: 15, color: p.schedule),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Exploring sample workspace',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: p.textPrimary,
-                        ),
-                  ),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: p.deadline,
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  onPressed: () async {
-                    await ctrl.clearSampleDataAndStartFresh();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Cleared sample items — fresh canvas ready.'),
-                        ),
-                      );
-                    }
-                  },
-                  child: const Text('Start fresh'),
-                ),
-                IconButton(
-                  tooltip: 'Dismiss',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => ctrl.dismissSampleBanner(),
-                  icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
-                ),
-              ],
-            ),
-          ),
-        ],
-
-        // Zero-Guilt Daily Energy Check-In + Quiet Utility Pills (Inbox / Evening Wind-Down)
-        const SizedBox(height: 14),
-        if (todayEnergy == null || _editingEnergy)
-          _EnergyCheckInBar(
-            selected: todayEnergy,
-            onSelect: (level) async {
-              SoundHaptics.tap();
-              await ctrl.setDailyEnergy(level, now: _now);
-              if (mounted) setState(() => _editingEnergy = false);
-            },
-          )
-        else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ClayChip(
-                label: todayEnergy.label,
-                icon: _energyIcon(todayEnergy),
-                selected: true,
-                color: _energyColor(p, todayEnergy),
-                onTap: () => setState(() => _editingEnergy = true),
-              ),
-              if (inboxCount > 0)
-                Builder(
-                  builder: (pillCtx) => ClayChip(
-                    label: 'Inbox ($inboxCount)',
-                    icon: LucideIcons.inbox,
-                    selected: false,
-                    color: p.accent,
-                    onTap: () => InboxTriageScreen.open(
-                      pillCtx,
-                      controller: ctrl,
-                    ),
-                  ),
-                ),
-              Builder(
-                builder: (pillCtx) => ClayChip(
-                  label: hasShutdownToday ? 'Day closed' : 'Wind down',
-                  icon: hasShutdownToday
-                      ? LucideIcons.check
-                      : LucideIcons.moon,
-                  selected: hasShutdownToday,
-                  color: hasShutdownToday ? p.routine : p.accentSecondary,
-                  onTap: () => EveningShutdownScreen.open(
-                    pillCtx,
-                    controller: ctrl,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        if ((todayEnergy == null || _editingEnergy) && inboxCount > 0) ...[
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              Builder(
-                builder: (pillCtx) => ClayChip(
-                  label: 'Inbox ($inboxCount)',
-                  icon: LucideIcons.inbox,
-                  selected: false,
-                  color: p.accent,
-                  onTap: () => InboxTriageScreen.open(
-                    pillCtx,
-                    controller: ctrl,
-                  ),
-                ),
-              ),
-              Builder(
-                builder: (pillCtx) => ClayChip(
-                  label: hasShutdownToday ? 'Day closed' : 'Wind down',
-                  icon: hasShutdownToday
-                      ? LucideIcons.check
-                      : LucideIcons.moon,
-                  selected: hasShutdownToday,
-                  color: hasShutdownToday ? p.routine : p.accentSecondary,
-                  onTap: () => EveningShutdownScreen.open(
-                    pillCtx,
-                    controller: ctrl,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-
-        const SizedBox(height: 18),
+        const SizedBox(height: 20),
 
         // -------------------------------------------------------------------
-        // LAYER 2: ONE SCULPTURAL "NOW" MORPHING STAGE (OR HOLIDAY ISLAND)
+        // 2. ONE SIGNATURE FOCAL ARTIFACT: THE DOTARO DAY RIBBON STAGE
+        //    (Directly echoes the luminous 3-bead ceramic logo!)
         // -------------------------------------------------------------------
         AnimatedSwitcher(
-          duration: const Duration(milliseconds: 420),
+          duration: const Duration(milliseconds: 380),
           switchInCurve: Curves.easeInOutCubicEmphasized,
-          switchOutCurve: Curves.easeInOutCubic,
-          transitionBuilder: (child, anim) => FadeTransition(
-            opacity: anim,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-              child: child,
-            ),
-          ),
           child: settings.holidayMode
               ? _HolidayStageCard(
                   key: const ValueKey('holiday-stage'),
@@ -584,98 +523,73 @@ class _TodayScreenState extends State<TodayScreen> {
                 )
               : GlassSurface(
                   key: ValueKey(
-                    'now-stage-${snapshot.nextUpItemId}-${snapshot.nextUpTitle}',
+                    'ribbon-stage-${snapshot.nextUpItemId}-${snapshot.nextUpTitle}',
                   ),
                   strong: true,
-                  tint: heroCardFill,
-                  borderRadius: 30,
-                  padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
+                  borderRadius: 32,
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: heroColor,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 7),
-                                    Text(
-                                      nextUpItem == null
-                                          ? 'ALL CLEAR'
-                                          : 'NEXT UP · ${snapshot.nextUpType.toUpperCase()}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(
-                                            color: heroColor,
-                                            letterSpacing: 1.0,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  snapshot.nextUpTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium
-                                      ?.copyWith(
-                                        fontSize: 23,
-                                        height: 1.18,
-                                      ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  snapshot.nextUpSubtitle,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(color: p.textSecondary),
-                                ),
-                              ],
+                      // Signature Flowing 3D Ceramic Bead Thread
+                      if (displayBeads.isNotEmpty) ...[
+                        SizedBox(
+                          height: 44,
+                          width: double.infinity,
+                          child: CustomPaint(
+                            painter: _DotaroDayRibbonPainter(
+                              beads: displayBeads,
+                              palette: p,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          // Static sculpted organic ceramic halo (zero idle GPU battery drain!)
-                          SizedBox(
-                            width: 92,
-                            height: 92,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                OrganicClayContour(
-                                  color: heroColor.withValues(
-                                    alpha: p.isDark ? 0.35 : 0.24,
-                                  ),
-                                  size: 92,
-                                  active: false,
-                                ),
-                                ClaySculpture(
-                                  assetName: _assetForType(snapshot.nextUpType),
-                                  fallbackIcon:
-                                      TypeBadge.iconFor(snapshot.nextUpType),
-                                  fallbackColor: heroColor,
-                                  size: 74,
-                                ),
-                              ],
-                            ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // Crisp Next Up Focal Typography (no ALL-CAPS clutter!)
+                      Row(
+                        children: [
+                          DotaroBead(
+                            color: heroColor,
+                            size: 10,
+                            glow: nextUpItem != null,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            nextUpItem == null
+                                ? 'All clear today'
+                                : 'Next · ${snapshot.nextUpType[0].toUpperCase()}${snapshot.nextUpType.substring(1)}',
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: heroColor,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            snapshot.nextUpSubtitle,
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: p.textSecondary,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 8),
+                      Text(
+                        snapshot.nextUpTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context)
+                            .textTheme
+                            .displaySmall
+                            ?.copyWith(fontSize: 25, height: 1.14),
+                      ),
+
                       if (nextUpItem != null) ...[
                         const SizedBox(height: 18),
                         Row(
@@ -683,10 +597,13 @@ class _TodayScreenState extends State<TodayScreen> {
                             Expanded(
                               child: Builder(
                                 builder: (btnCtx) => ClayButton(
-                                  label: 'Focus',
+                                  label: 'Focus Now',
                                   icon: LucideIcons.play,
-                                  color: heroColor,
+                                  // Crisp Obsidian button in Light Mode / luminous coral in Dark!
+                                  color: p.isDark ? heroColor : p.textPrimary,
+                                  textColor: Colors.white,
                                   compact: true,
+                                  expanded: true,
                                   onPressed: () {
                                     ctrl.startFocusFor(nextUpItem);
                                     ClayMorphRoute.pushFromContext<void>(
@@ -706,7 +623,7 @@ class _TodayScreenState extends State<TodayScreen> {
                             ClayButton(
                               label: 'Done',
                               icon: LucideIcons.check,
-                              color: p.claySurfaceElevated,
+                              color: p.clayWell,
                               textColor: p.textPrimary,
                               compact: true,
                               onPressed: () {
@@ -717,28 +634,122 @@ class _TodayScreenState extends State<TodayScreen> {
                           ],
                         ),
                       ],
+
+                      // Whisper-clean hairline footer: Energy + Capacity in ONE calm row
+                      const SizedBox(height: 16),
+                      Divider(
+                        height: 1,
+                        thickness: 0.7,
+                        color: p.clayBorder.withValues(alpha: 0.65),
+                      ),
+                      const SizedBox(height: 11),
+                      Row(
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => _cycleEnergy(todayEnergy),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 3,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    todayEnergy == null
+                                        ? LucideIcons.sparkles
+                                        : _energyIcon(todayEnergy),
+                                    size: 13.5,
+                                    color: todayEnergy == null
+                                        ? p.textMuted
+                                        : _energyColor(p, todayEnergy),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    todayEnergy?.label ?? 'Set pace',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: p.textPrimary,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          Builder(
+                            builder: (capCtx) {
+                              final capColor = capacityRatio > 1.0
+                                  ? p.danger
+                                  : (capacityRatio >= 0.85
+                                      ? p.warning
+                                      : p.routine);
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => MorningPlanScreen.open(
+                                  capCtx,
+                                  controller: ctrl,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 3,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: capColor,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '$schedStr / ${capacityMins ~/ 60}h load',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: p.textSecondary,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
         ),
 
-        // Quiet inline overlap whisper (only when a real clash exists)
+        // Whisper-quiet inline clash notice (only when schedules genuinely overlap)
         if (clashes.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: p.deadlineSoft,
-              borderRadius: BorderRadius.circular(18),
-            ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Row(
               children: [
-                Icon(LucideIcons.triangleAlert, color: p.danger, size: 16),
-                const SizedBox(width: 9),
+                Icon(LucideIcons.triangleAlert, color: p.danger, size: 14),
+                const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    '${clashes.length} overlap today · '
-                    '${clashes.first.first.item.title} & ${clashes.first.second.item.title}',
+                    'Overlap · ${clashes.first.first.item.title} & ${clashes.first.second.item.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: p.danger,
                           fontWeight: FontWeight.w700,
@@ -751,39 +762,39 @@ class _TodayScreenState extends State<TodayScreen> {
         ],
 
         // -------------------------------------------------------------------
-        // LAYER 3: BREATHABLE RHYTHM LIST
+        // 3. SEAMLESS GROUPED SATIN-PORCELAIN RHYTHM LISTS (ZERO CARD SOUP!)
         // -------------------------------------------------------------------
         if (allEmpty) ...[
           const SizedBox(height: 28),
-          ClayCard(
+          GlassSurface(
             borderRadius: 30,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
             child: Column(
               children: [
                 const ClaySculpture(
                   assetName: 'empty_today.png',
                   fallbackIcon: LucideIcons.sun,
-                  fallbackColor: Color(0xFFDFAB42),
-                  size: 148,
+                  fallbackColor: Color(0xFFE6B04A),
+                  size: 124,
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Nothing today. Add your first item.',
+                  'A clear porcelain slate',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Tap + whenever you’re ready to capture a schedule, deadline, or routine.',
+                  'Tap + whenever you’re ready to place your first dot.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 18),
                 Builder(
                   builder: (btnCtx) => ClayButton(
-                    label: 'Add First Item',
+                    label: 'Place First Dot',
                     icon: LucideIcons.plus,
-                    color: p.deadline,
+                    color: p.textPrimary,
                     compact: true,
                     onPressed: () => AddEditItemSheet.show(
                       btnCtx,
@@ -798,21 +809,20 @@ class _TodayScreenState extends State<TodayScreen> {
         ] else ...[
           if (daySchedules.isNotEmpty) ...[
             _EditorialSectionHeader(
-              title: 'Today’s Timeline',
+              title: 'Timeline',
               count: daySchedules.length,
-              accent: p.schedule,
               trailingWidget: hasShiftableSchedules
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _QuickShiftChip(
+                        _QuietActionText(
                           label: '+15m',
                           color: p.warning,
                           onTap: () =>
                               _handleShiftLate(const Duration(minutes: 15)),
                         ),
-                        const SizedBox(width: 6),
-                        _QuickShiftChip(
+                        const SizedBox(width: 4),
+                        _QuietActionText(
                           label: '+30m',
                           color: p.deadline,
                           onTap: () =>
@@ -822,14 +832,14 @@ class _TodayScreenState extends State<TodayScreen> {
                     )
                   : null,
             ),
-            ...daySchedules.map((occ) {
-              final state = ctrl.completionStateFor(occ.item.id, _now);
-              final done = occ.item.repeatRule.isRepeating
-                  ? state == CompletionState.done
-                  : occ.item.isDone;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: TempoItemCard(
+            PorcelainGroupedList(
+              children: daySchedules.map((occ) {
+                final state = ctrl.completionStateFor(occ.item.id, _now);
+                final done = occ.item.repeatRule.isRepeating
+                    ? state == CompletionState.done
+                    : occ.item.isDone;
+                return TempoItemCard(
+                  grouped: true,
                   item: occ.item,
                   isDone: done,
                   hasClash: clashingIds.contains(occ.item.id),
@@ -839,17 +849,17 @@ class _TodayScreenState extends State<TodayScreen> {
                   onSnooze: () => _handleSnoozeWithUndo(occ.item),
                   onLongPress: () => _openSmartSnooze(occ.item),
                   onTapWithContext: (ctx) => _openItemDetail(ctx, occ.item),
-                ),
-              );
-            }),
+                );
+              }).toList(),
+            ),
           ],
 
           if (dayDeadlines.isNotEmpty || laterDeadlines.isNotEmpty) ...[
             _EditorialSectionHeader(
               title: 'Deadlines',
               count: dayDeadlines.where((d) => !d.isDone).length,
-              accent: p.deadline,
               trailingLabel: overdueCount > 0 ? 'Move overdue' : null,
+              trailingColor: p.deadline,
               onTrailingTapWithContext: overdueCount > 0
                   ? (_) async {
                       final tomorrow =
@@ -869,41 +879,43 @@ class _TodayScreenState extends State<TodayScreen> {
                     }
                   : null,
             ),
-            ...dayDeadlines.map((d) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: TempoItemCard(
-                  item: d,
-                  isDone: d.isDone,
-                  now: _now,
-                  showTypeInSubtitle: false,
-                  onToggleDone: () => _handleDoneWithUndo(d),
-                  onSnooze: () => _handleSnoozeWithUndo(d),
-                  onLongPress: () => _openSmartSnooze(d),
-                  onTapWithContext: (ctx) => _openItemDetail(ctx, d),
-                ),
-              );
-            }),
+            if (dayDeadlines.isNotEmpty)
+              PorcelainGroupedList(
+                children: dayDeadlines
+                    .map(
+                      (d) => TempoItemCard(
+                        grouped: true,
+                        item: d,
+                        isDone: d.isDone,
+                        now: _now,
+                        showTypeInSubtitle: false,
+                        onToggleDone: () => _handleDoneWithUndo(d),
+                        onSnooze: () => _handleSnoozeWithUndo(d),
+                        onLongPress: () => _openSmartSnooze(d),
+                        onTapWithContext: (ctx) => _openItemDetail(ctx, d),
+                      ),
+                    )
+                    .toList(),
+              ),
             if (laterDeadlines.isNotEmpty) ...[
               InkWell(
                 borderRadius: BorderRadius.circular(14),
                 onTap: () =>
                     setState(() => _showLaterDeadlines = !_showLaterDeadlines),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 10, 6, 4),
                   child: Row(
                     children: [
                       Icon(
                         _showLaterDeadlines
                             ? LucideIcons.chevronUp
                             : LucideIcons.chevronDown,
-                        size: 15,
+                        size: 14,
                         color: p.textMuted,
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        'Upcoming later (${laterDeadlines.length})',
+                        'Later (${laterDeadlines.length})',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -911,15 +923,16 @@ class _TodayScreenState extends State<TodayScreen> {
                 ),
               ),
               AnimatedSize(
-                duration: const Duration(milliseconds: 280),
+                duration: const Duration(milliseconds: 260),
                 curve: Curves.easeInOutCubicEmphasized,
                 child: _showLaterDeadlines
-                    ? Column(
-                        children: laterDeadlines
-                            .map(
-                              (d) => Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: TempoItemCard(
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: PorcelainGroupedList(
+                          children: laterDeadlines
+                              .map(
+                                (d) => TempoItemCard(
+                                  grouped: true,
                                   item: d,
                                   isDone: d.isDone,
                                   now: _now,
@@ -930,9 +943,9 @@ class _TodayScreenState extends State<TodayScreen> {
                                   onTapWithContext: (ctx) =>
                                       _openItemDetail(ctx, d),
                                 ),
-                              ),
-                            )
-                            .toList(),
+                              )
+                              .toList(),
+                        ),
                       )
                     : const SizedBox.shrink(),
               ),
@@ -941,10 +954,10 @@ class _TodayScreenState extends State<TodayScreen> {
 
           if (dayRoutines.isNotEmpty) ...[
             _EditorialSectionHeader(
-              title: 'Daily Routines',
+              title: 'Routines',
               count: dayRoutines.length,
-              accent: p.routine,
               trailingLabel: 'Heatmap',
+              trailingColor: p.routine,
               onTrailingTapWithContext: (btnCtx) {
                 ClayMorphRoute.pushFromContext<void>(
                   originContext: btnCtx,
@@ -954,18 +967,24 @@ class _TodayScreenState extends State<TodayScreen> {
                 );
               },
             ),
-            ...dayRoutines.map((r) {
-              final state = ctrl.completionStateFor(r.id, _now);
-              final streak = ctrl.streakFor(r, today: _now);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: TempoItemCard(
+            PorcelainGroupedList(
+              children: dayRoutines.map((r) {
+                final state = ctrl.completionStateFor(r.id, _now);
+                final streak = ctrl.streakFor(r, today: _now);
+                return TempoItemCard(
+                  grouped: true,
                   item: r,
                   isDone: state == CompletionState.done,
                   isSkipped: state == CompletionState.skipped,
                   streak: streak,
                   now: _now,
                   showTypeInSubtitle: false,
+                  routineProgress: r.isQuantityRoutine
+                      ? ctrl.routineProgressFor(r.id, _now)
+                      : 0,
+                  onStepProgress: r.isQuantityRoutine
+                      ? (delta) => ctrl.stepRoutineProgress(r, delta, day: _now)
+                      : null,
                   onToggleDone: () => _handleDoneWithUndo(r),
                   onSnooze: () => _handleSnoozeWithUndo(r),
                   onLongPress: () => _openSmartSnooze(r),
@@ -981,142 +1000,115 @@ class _TodayScreenState extends State<TodayScreen> {
                           )
                       : null,
                   onTapWithContext: (ctx) => _openItemDetail(ctx, r),
-                ),
-              );
-            }),
+                );
+              }).toList(),
+            ),
           ],
 
-          // Things 3–style "This Evening" section (tucked calmly until 17:00)
+          // Quiet "This Evening" section
           if (eveningTotal > 0) ...[
-            const SizedBox(height: 14),
-            ClayCard(
-              borderRadius: 22,
-              elevation: 0.55,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              onTap: _now.hour < 17
-                  ? () => setState(() => _showEveningItems = !_showEveningItems)
+            _EditorialSectionHeader(
+              title: 'This Evening',
+              count: eveningTotal,
+              trailingLabel: _now.hour < 17
+                  ? (eveningExpanded ? 'Hide' : 'Show')
                   : null,
-              child: Row(
-                children: [
-                  Icon(LucideIcons.moon, size: 16, color: p.accent),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      'This Evening ($eveningTotal)',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  if (_now.hour < 17)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          eveningExpanded ? 'Hide' : 'After 17:00',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          eveningExpanded
-                              ? LucideIcons.chevronUp
-                              : LucideIcons.chevronDown,
-                          size: 16,
-                          color: p.textMuted,
-                        ),
-                      ],
-                    ),
-                ],
-              ),
+              trailingColor: p.accent,
+              onTrailingTapWithContext: _now.hour < 17
+                  ? (_) =>
+                      setState(() => _showEveningItems = !_showEveningItems)
+                  : null,
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 280),
+              duration: const Duration(milliseconds: 260),
               curve: Curves.easeInOutCubicEmphasized,
               child: eveningExpanded
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Column(
-                        children: [
-                          ...eveningSchedules.map((occ) {
-                            final state =
-                                ctrl.completionStateFor(occ.item.id, _now);
-                            final done = occ.item.repeatRule.isRepeating
-                                ? state == CompletionState.done
-                                : occ.item.isDone;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: TempoItemCard(
-                                item: occ.item,
-                                isDone: done,
-                                hasClash: clashingIds.contains(occ.item.id),
-                                now: _now,
-                                onToggleDone: () =>
-                                    _handleDoneWithUndo(occ.item),
-                                onSnooze: () => _handleSnoozeWithUndo(occ.item),
-                                onLongPress: () => _openSmartSnooze(occ.item),
-                                onTapWithContext: (ctx) =>
-                                    _openItemDetail(ctx, occ.item),
-                              ),
-                            );
-                          }),
-                          ...eveningDeadlines.map(
-                            (d) => Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: TempoItemCard(
-                                item: d,
-                                isDone: d.isDone,
-                                now: _now,
-                                onToggleDone: () => _handleDoneWithUndo(d),
-                                onSnooze: () => _handleSnoozeWithUndo(d),
-                                onLongPress: () => _openSmartSnooze(d),
-                                onTapWithContext: (ctx) =>
-                                    _openItemDetail(ctx, d),
-                              ),
-                            ),
+                  ? PorcelainGroupedList(
+                      children: [
+                        ...eveningSchedules.map((occ) {
+                          final state =
+                              ctrl.completionStateFor(occ.item.id, _now);
+                          final done = occ.item.repeatRule.isRepeating
+                              ? state == CompletionState.done
+                              : occ.item.isDone;
+                          return TempoItemCard(
+                            grouped: true,
+                            item: occ.item,
+                            isDone: done,
+                            hasClash: clashingIds.contains(occ.item.id),
+                            now: _now,
+                            showTypeInSubtitle: false,
+                            onToggleDone: () => _handleDoneWithUndo(occ.item),
+                            onSnooze: () => _handleSnoozeWithUndo(occ.item),
+                            onLongPress: () => _openSmartSnooze(occ.item),
+                            onTapWithContext: (ctx) =>
+                                _openItemDetail(ctx, occ.item),
+                          );
+                        }),
+                        ...eveningDeadlines.map(
+                          (d) => TempoItemCard(
+                            grouped: true,
+                            item: d,
+                            isDone: d.isDone,
+                            now: _now,
+                            showTypeInSubtitle: false,
+                            onToggleDone: () => _handleDoneWithUndo(d),
+                            onSnooze: () => _handleSnoozeWithUndo(d),
+                            onLongPress: () => _openSmartSnooze(d),
+                            onTapWithContext: (ctx) => _openItemDetail(ctx, d),
                           ),
-                          ...eveningRoutines.map((r) {
-                            final state = ctrl.completionStateFor(r.id, _now);
-                            final streak = ctrl.streakFor(r, today: _now);
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: TempoItemCard(
-                                item: r,
-                                isDone: state == CompletionState.done,
-                                isSkipped: state == CompletionState.skipped,
-                                streak: streak,
-                                now: _now,
-                                onToggleDone: () => _handleDoneWithUndo(r),
-                                onSnooze: () => _handleSnoozeWithUndo(r),
-                                onLongPress: () => _openSmartSnooze(r),
-                                onSkipRoutine: () =>
-                                    ctrl.markRoutineSkipped(r, day: _now),
-                                onTapWithContext: (ctx) =>
-                                    _openItemDetail(ctx, r),
-                              ),
-                            );
-                          }),
-                        ],
-                      ),
+                        ),
+                        ...eveningRoutines.map((r) {
+                          final state = ctrl.completionStateFor(r.id, _now);
+                          final streak = ctrl.streakFor(r, today: _now);
+                          return TempoItemCard(
+                            grouped: true,
+                            item: r,
+                            isDone: state == CompletionState.done,
+                            isSkipped: state == CompletionState.skipped,
+                            streak: streak,
+                            now: _now,
+                            showTypeInSubtitle: false,
+                            routineProgress: r.isQuantityRoutine
+                                ? ctrl.routineProgressFor(r.id, _now)
+                                : 0,
+                            onStepProgress: r.isQuantityRoutine
+                                ? (delta) => ctrl.stepRoutineProgress(
+                                      r,
+                                      delta,
+                                      day: _now,
+                                    )
+                                : null,
+                            onToggleDone: () => _handleDoneWithUndo(r),
+                            onSnooze: () => _handleSnoozeWithUndo(r),
+                            onLongPress: () => _openSmartSnooze(r),
+                            onSkipRoutine: () =>
+                                ctrl.markRoutineSkipped(r, day: _now),
+                            onTapWithContext: (ctx) => _openItemDetail(ctx, r),
+                          );
+                        }),
+                      ],
                     )
                   : const SizedBox.shrink(),
             ),
           ],
 
-          // Gentle Day folded low-priority items (zero-guilt pacing)
+          // Gentle Day folded low-priority items
           if (isGentleDay && restingTotal > 0) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             InkWell(
               borderRadius: BorderRadius.circular(14),
               onTap: () =>
                   setState(() => _showRestingItems = !_showRestingItems),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                 child: Row(
                   children: [
-                    Icon(LucideIcons.feather, size: 15, color: p.routine),
+                    Icon(LucideIcons.feather, size: 14, color: p.routine),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Resting for Gentle Day ($restingTotal low-priority)',
+                        'Resting for Gentle Day ($restingTotal)',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: p.routine,
                               fontWeight: FontWeight.w700,
@@ -1127,7 +1119,7 @@ class _TodayScreenState extends State<TodayScreen> {
                       _showRestingItems
                           ? LucideIcons.chevronUp
                           : LucideIcons.chevronDown,
-                      size: 16,
+                      size: 15,
                       color: p.textMuted,
                     ),
                   ],
@@ -1135,39 +1127,36 @@ class _TodayScreenState extends State<TodayScreen> {
               ),
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 280),
+              duration: const Duration(milliseconds: 260),
               curve: Curves.easeInOutCubicEmphasized,
               child: _showRestingItems
-                  ? Column(
+                  ? PorcelainGroupedList(
                       children: [
                         ...restingSchedules.map(
-                          (occ) => Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: TempoItemCard(
-                              item: occ.item,
-                              isDone: occ.item.isDone,
-                              now: _now,
-                              onToggleDone: () => _handleDoneWithUndo(occ.item),
-                              onSnooze: () => _handleSnoozeWithUndo(occ.item),
-                              onLongPress: () => _openSmartSnooze(occ.item),
-                              onTapWithContext: (ctx) =>
-                                  _openItemDetail(ctx, occ.item),
-                            ),
+                          (occ) => TempoItemCard(
+                            grouped: true,
+                            item: occ.item,
+                            isDone: occ.item.isDone,
+                            now: _now,
+                            showTypeInSubtitle: false,
+                            onToggleDone: () => _handleDoneWithUndo(occ.item),
+                            onSnooze: () => _handleSnoozeWithUndo(occ.item),
+                            onLongPress: () => _openSmartSnooze(occ.item),
+                            onTapWithContext: (ctx) =>
+                                _openItemDetail(ctx, occ.item),
                           ),
                         ),
                         ...restingDeadlines.map(
-                          (d) => Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: TempoItemCard(
-                              item: d,
-                              isDone: d.isDone,
-                              now: _now,
-                              onToggleDone: () => _handleDoneWithUndo(d),
-                              onSnooze: () => _handleSnoozeWithUndo(d),
-                              onLongPress: () => _openSmartSnooze(d),
-                              onTapWithContext: (ctx) =>
-                                  _openItemDetail(ctx, d),
-                            ),
+                          (d) => TempoItemCard(
+                            grouped: true,
+                            item: d,
+                            isDone: d.isDone,
+                            now: _now,
+                            showTypeInSubtitle: false,
+                            onToggleDone: () => _handleDoneWithUndo(d),
+                            onSnooze: () => _handleSnoozeWithUndo(d),
+                            onLongPress: () => _openSmartSnooze(d),
+                            onTapWithContext: (ctx) => _openItemDetail(ctx, d),
                           ),
                         ),
                       ],
@@ -1176,69 +1165,295 @@ class _TodayScreenState extends State<TodayScreen> {
             ),
           ],
 
-          // Quiet Evening Shutdown Closing Invitation
-          const SizedBox(height: 18),
-          Builder(
-            builder: (cardCtx) => ClayCard(
-              borderRadius: 24,
-              elevation: 0.6,
-              surfaceColor:
-                  hasShutdownToday ? p.routineCard : p.claySurface,
-              accentColor: hasShutdownToday ? p.routine : p.accentSecondary,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              onTap: () => EveningShutdownScreen.open(
-                cardCtx,
-                controller: ctrl,
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: (hasShutdownToday ? p.routine : p.accentSecondary)
-                          .withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(
-                      hasShutdownToday
-                          ? LucideIcons.checkCircle2
-                          : LucideIcons.moon,
-                      size: 19,
-                      color:
-                          hasShutdownToday ? p.routine : p.accentSecondary,
-                    ),
+          // Quiet Editorial Footer Actions (Wind Down + Sample Dismiss — Zero Card Clutter!)
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Builder(
+                builder: (shutCtx) => InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => EveningShutdownScreen.open(
+                    shutCtx,
+                    controller: ctrl,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
+                        Icon(
                           hasShutdownToday
-                              ? 'Today peacefully closed'
-                              : 'Evening Shutdown Ritual',
-                          style: Theme.of(context).textTheme.titleSmall,
+                              ? LucideIcons.check
+                              : LucideIcons.moon,
+                          size: 14,
+                          color: hasShutdownToday ? p.routine : p.textMuted,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(width: 6),
                         Text(
                           hasShutdownToday
-                              ? 'Rest easy — tap anytime to review tomorrow.'
-                              : 'Celebrate wins & tuck leftovers neatly into tomorrow.',
-                          style: Theme.of(context).textTheme.bodySmall,
+                              ? 'Day closed'
+                              : 'Close your day',
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: hasShutdownToday
+                                        ? p.routine
+                                        : p.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                         ),
                       ],
                     ),
                   ),
-                  Icon(LucideIcons.chevronRight, size: 17, color: p.textMuted),
-                ],
+                ),
               ),
-            ),
+              const Spacer(),
+              if (settings.showSampleBanner && ctrl.items.isNotEmpty)
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () async {
+                    await ctrl.clearSampleDataAndStartFresh();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Cleared sample items — fresh canvas ready.'),
+                        ),
+                      );
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      'Clear sample data',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: p.deadline,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ],
     );
   }
+}
+
+/// Live compact circular porcelain progress ring in the Today header.
+class _ProgressRingBadge extends StatelessWidget {
+  const _ProgressRingBadge({
+    required this.done,
+    required this.total,
+    required this.color,
+  });
+
+  final int done;
+  final int total;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
+    final ratio = total == 0 ? 1.0 : (done / total).clamp(0.0, 1.0);
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: const Size.square(42),
+            painter: _MiniRingPainter(
+              progress: ratio,
+              color: color,
+              track: p.clayWell,
+            ),
+          ),
+          Text(
+            '$done/$total',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: 10,
+                  color: p.textPrimary,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniRingPainter extends CustomPainter {
+  _MiniRingPainter({
+    required this.progress,
+    required this.color,
+    required this.track,
+  });
+
+  final double progress;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2 - 3;
+    canvas.drawCircle(
+      center,
+      r,
+      Paint()
+        ..color = track
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.4,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: r),
+      -math.pi / 2,
+      2 * math.pi * progress.clamp(0.04, 1.0),
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.4
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniRingPainter old) =>
+      old.progress != progress || old.color != color || old.track != track;
+}
+
+class _DayBeadSpec {
+  const _DayBeadSpec({
+    required this.color,
+    required this.done,
+    required this.isFocal,
+  });
+
+  final Color color;
+  final bool done;
+  final bool isFocal;
+}
+
+/// Signature Dotaro Flowing Ribbon — draws a luminous translucent glass ribbon
+/// weaving across today's 3D ceramic beads, directly echoing the Dotaro icon.
+class _DotaroDayRibbonPainter extends CustomPainter {
+  _DotaroDayRibbonPainter({
+    required this.beads,
+    required this.palette,
+  });
+
+  final List<_DayBeadSpec> beads;
+  final TempoPalette palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (beads.isEmpty) return;
+    final count = beads.length;
+    final padX = 18.0;
+    final usableW = (size.width - padX * 2).clamp(40.0, 1000.0);
+    final step = count == 1 ? 0.0 : usableW / (count - 1);
+
+    final pts = <Offset>[];
+    for (var i = 0; i < count; i++) {
+      final x = count == 1 ? size.width / 2 : padX + i * step;
+      final y = size.height / 2 + math.sin(i * 1.15) * 8.5;
+      pts.add(Offset(x, y));
+    }
+
+    if (pts.length > 1) {
+      final ribbon = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (var i = 0; i < pts.length - 1; i++) {
+        final p0 = pts[i];
+        final p1 = pts[i + 1];
+        final midX = (p0.dx + p1.dx) / 2;
+        ribbon.cubicTo(midX, p0.dy, midX, p1.dy, p1.dx, p1.dy);
+      }
+      canvas.drawPath(
+        ribbon,
+        Paint()
+          ..color = palette.schedule.withValues(alpha: palette.isDark ? 0.25 : 0.16)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6.0
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawPath(
+        ribbon,
+        Paint()
+          ..color = Colors.white.withValues(alpha: palette.isDark ? 0.14 : 0.72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    for (var i = 0; i < count; i++) {
+      final b = beads[i];
+      final pt = pts[i];
+      final r = b.isFocal ? 9.5 : (b.done ? 6.0 : 7.0);
+      final c = b.done
+          ? Color.lerp(b.color, palette.clayWell, 0.55)!
+          : b.color;
+
+      if (b.isFocal) {
+        canvas.drawCircle(
+          pt,
+          r + 4.5,
+          Paint()
+            ..color = b.color.withValues(alpha: palette.isDark ? 0.28 : 0.18),
+        );
+      }
+
+      canvas.drawCircle(
+        pt.translate(0, 2.5),
+        r,
+        Paint()
+          ..color = c.withValues(alpha: palette.isDark ? 0.35 : 0.22)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+
+      canvas.drawCircle(
+        pt,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(-0.35, -0.4),
+            radius: 0.95,
+            colors: [
+              Color.lerp(c, Colors.white, palette.isDark ? 0.24 : 0.44)!,
+              c,
+              Color.lerp(c, Colors.black, palette.isDark ? 0.30 : 0.16)!,
+            ],
+          ).createShader(Rect.fromCircle(center: pt, radius: r)),
+      );
+
+      // Signature obsidian charcoal arc above the active focal bead (from Dotaro's logo!)
+      if (b.isFocal) {
+        canvas.drawArc(
+          Rect.fromCircle(center: pt, radius: r + 3.5),
+          -math.pi * 0.75,
+          math.pi * 0.50,
+          false,
+          Paint()
+            ..color = palette.textPrimary.withValues(alpha: 0.85)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotaroDayRibbonPainter old) => true;
 }
 
 class _HolidayStageCard extends StatelessWidget {
@@ -1257,14 +1472,14 @@ class _HolidayStageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     final rangeLabel = (start != null && end != null)
-        ? '${DateFormat('d MMM').format(start!)} – ${DateFormat('d MMM').format(end!)} · streaks safely protected.'
-        : 'Repeating schedules paused and streaks safely protected.';
+        ? '${DateFormat('d MMM').format(start!)} – ${DateFormat('d MMM').format(end!)} · streaks protected.'
+        : 'Repeating schedules paused · streaks protected.';
 
     return GlassSurface(
       strong: true,
       tint: p.sunshineCard,
-      borderRadius: 30,
-      padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
+      borderRadius: 32,
+      padding: const EdgeInsets.all(20),
       child: Row(
         children: [
           Expanded(
@@ -1272,26 +1487,23 @@ class _HolidayStageCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'HOLIDAY MODE',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  'Holiday Mode',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: p.warning,
-                        letterSpacing: 1.1,
+                        fontWeight: FontWeight.w700,
                       ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Resting gently',
-                  style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  rangeLabel,
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  'Resting gently',
+                  style: Theme.of(context).textTheme.displaySmall,
                 ),
+                const SizedBox(height: 4),
+                Text(rangeLabel, style: Theme.of(context).textTheme.bodyMedium),
                 const SizedBox(height: 14),
                 ClayButton(
                   label: 'Resume Rhythm',
-                  color: p.warning,
+                  color: p.textPrimary,
                   compact: true,
                   onPressed: onResume,
                 ),
@@ -1302,8 +1514,8 @@ class _HolidayStageCard extends StatelessWidget {
           const ClaySculpture(
             assetName: 'holiday_island.png',
             fallbackIcon: LucideIcons.palmtree,
-            fallbackColor: Color(0xFFDFAB42),
-            size: 86,
+            fallbackColor: Color(0xFFE6B04A),
+            size: 76,
           ),
         ],
       ),
@@ -1315,16 +1527,16 @@ class _EditorialSectionHeader extends StatelessWidget {
   const _EditorialSectionHeader({
     required this.title,
     required this.count,
-    required this.accent,
     this.trailingLabel,
+    this.trailingColor,
     this.onTrailingTapWithContext,
     this.trailingWidget,
   });
 
   final String title;
   final int count;
-  final Color accent;
   final String? trailingLabel;
+  final Color? trailingColor;
   final void Function(BuildContext ctx)? onTrailingTapWithContext;
   final Widget? trailingWidget;
 
@@ -1332,20 +1544,19 @@ class _EditorialSectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 22, 2, 10),
+      padding: const EdgeInsets.fromLTRB(6, 22, 4, 8),
       child: Row(
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontSize: 16.5,
+                ),
           ),
-          const SizedBox(width: 9),
-          Text(title, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(width: 8),
+          const SizedBox(width: 7),
           Text(
             '$count',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: p.textMuted,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1355,17 +1566,55 @@ class _EditorialSectionHeader extends StatelessWidget {
             trailingWidget!
           else if (trailingLabel != null && onTrailingTapWithContext != null)
             Builder(
-              builder: (btnCtx) => TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: accent,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  minimumSize: const Size(44, 44),
+              builder: (btnCtx) => InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onTrailingTapWithContext!(btnCtx),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    trailingLabel!,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: trailingColor ?? p.schedule,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
                 ),
-                onPressed: () => onTrailingTapWithContext!(btnCtx),
-                child: Text(trailingLabel!),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuietActionText extends StatelessWidget {
+  const _QuietActionText({
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w800,
+              ),
+        ),
       ),
     );
   }
@@ -1382,129 +1631,3 @@ Color _energyColor(TempoPalette p, DailyEnergyLevel level) => switch (level) {
       DailyEnergyLevel.steady => p.schedule,
       DailyEnergyLevel.gentle => p.routine,
     };
-
-class _EnergyCheckInBar extends StatelessWidget {
-  const _EnergyCheckInBar({
-    required this.selected,
-    required this.onSelect,
-  });
-
-  final DailyEnergyLevel? selected;
-  final ValueChanged<DailyEnergyLevel> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TempoPalette.of(context);
-    return ClayCard(
-      borderRadius: 22,
-      elevation: 0.55,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'HOW IS YOUR ENERGY TODAY?',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: p.textMuted,
-                  letterSpacing: 0.9,
-                ),
-          ),
-          const SizedBox(height: 9),
-          Row(
-            children: DailyEnergyLevel.values.map((level) {
-              final active = selected == level;
-              final color = _energyColor(p, level);
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: level == DailyEnergyLevel.values.last ? 0 : 7,
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(15),
-                    onTap: () => onSelect(level),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: active ? color : p.clayWell,
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            _energyIcon(level),
-                            size: 14,
-                            color: active ? Colors.white : color,
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              level.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                    color: active
-                                        ? Colors.white
-                                        : p.textPrimary,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _QuickShiftChip extends StatelessWidget {
-  const _QuickShiftChip({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 34, minWidth: 44),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: color,
-                fontWeight: FontWeight.w800,
-              ),
-        ),
-      ),
-    );
-  }
-}

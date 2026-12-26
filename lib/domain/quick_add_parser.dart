@@ -11,6 +11,8 @@ class QuickAddResult {
     this.dueAt,
     this.repeatRule = const RepeatRule(),
     this.priority = ItemPriority.medium,
+    this.tag,
+    this.reminderOffsetsMinutes,
   });
 
   final ItemType type;
@@ -20,9 +22,13 @@ class QuickAddResult {
   final DateTime? dueAt;
   final RepeatRule repeatRule;
   final ItemPriority priority;
+  final String? tag;
+  final List<int>? reminderOffsetsMinutes;
 }
 
 /// Fast natural-language parser for Quick Add & Voice Input (< 10s capture).
+/// Supports: "in 45m", "for 90m", "every 3 days", "yearly", "3x a week",
+/// "1st Monday", "remind 30m before", "#study / #work / #personal / #health".
 class QuickAddParser {
   const QuickAddParser._();
 
@@ -51,6 +57,39 @@ class QuickAddParser {
     var text = input.trim();
     final lower = text.toLowerCase();
 
+    // Tag detection (#work, #study, #personal, #health)
+    String? tag;
+    final tagMatch =
+        RegExp(r'#(work|study|personal|health)\b', caseSensitive: false)
+            .firstMatch(lower);
+    if (tagMatch != null) {
+      tag = tagMatch.group(1)!.toLowerCase();
+      text = text.replaceAll(
+        RegExp(r'#(work|study|personal|health)\b', caseSensitive: false),
+        '',
+      );
+    }
+
+    // Custom reminder offset ("remind 30m before" / "remind 2h before")
+    List<int>? reminderOffsets;
+    final remMatch = RegExp(
+      r'\bremind\s+(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?)\s*(before)?\b',
+      caseSensitive: false,
+    ).firstMatch(lower);
+    if (remMatch != null) {
+      final val = int.tryParse(remMatch.group(1)!) ?? 15;
+      final unit = remMatch.group(2)!.toLowerCase();
+      final mins = unit.startsWith('h') ? val * 60 : val;
+      reminderOffsets = [mins.clamp(0, 10080)];
+      text = text.replaceAll(
+        RegExp(
+          r'\bremind\s+\d+\s*(m|min|mins|minutes?|h|hr|hrs|hours?)\s*(before)?\b',
+          caseSensitive: false,
+        ),
+        '',
+      );
+    }
+
     // Priority
     var priority = ItemPriority.medium;
     if (lower.contains('!urgent') || lower.contains('urgent')) {
@@ -67,12 +106,48 @@ class QuickAddParser {
     // Repeat detection
     var freq = RepeatFrequency.none;
     var interval = 1;
+    int? nthWeek;
+    int? timesPerWeek;
     final weekdays = <int>[];
 
-    if (RegExp(r'\b(every\s*2\s*weeks?|biweekly|alternating(\s*weeks?)?)\b')
+    final timesWkMatch = RegExp(
+      r'\b([1-7])\s*(x|×|times?)\s*(a|per|\/)\s*week\b',
+      caseSensitive: false,
+    ).firstMatch(lower);
+    final everyNDaysMatch = RegExp(
+      r'\bevery\s+(\d+)\s+days?\b',
+      caseSensitive: false,
+    ).firstMatch(lower);
+    final nthMatch = RegExp(
+      r'\b(1st|2nd|3rd|4th|last)\s+(mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?)\b',
+      caseSensitive: false,
+    ).firstMatch(lower);
+
+    if (timesWkMatch != null) {
+      freq = RepeatFrequency.timesPerWeek;
+      timesPerWeek = int.tryParse(timesWkMatch.group(1)!)?.clamp(1, 7) ?? 3;
+    } else if (nthMatch != null) {
+      freq = RepeatFrequency.nthWeekday;
+      final ordStr = nthMatch.group(1)!.toLowerCase();
+      nthWeek = switch (ordStr) {
+        '1st' => 1,
+        '2nd' => 2,
+        '3rd' => 3,
+        '4th' => 4,
+        _ => -1,
+      };
+      final wdStr = nthMatch.group(2)!.toLowerCase();
+      final wd = _dayMap[wdStr];
+      if (wd != null) weekdays.add(wd);
+    } else if (everyNDaysMatch != null) {
+      freq = RepeatFrequency.daily;
+      interval = (int.tryParse(everyNDaysMatch.group(1)!) ?? 2).clamp(1, 30);
+    } else if (RegExp(r'\b(every\s*2\s*weeks?|biweekly|alternating(\s*weeks?)?)\b')
         .hasMatch(lower)) {
       freq = RepeatFrequency.biweekly;
       interval = 2;
+    } else if (RegExp(r'\b(yearly|annually|every\s*year)\b').hasMatch(lower)) {
+      freq = RepeatFrequency.yearly;
     } else if (RegExp(r'\b(daily|every\s*day)\b').hasMatch(lower)) {
       freq = RepeatFrequency.daily;
     } else if (RegExp(r'\b(weekdays?|mon-fri)\b').hasMatch(lower)) {
@@ -95,7 +170,8 @@ class QuickAddParser {
     // ItemType detection (avoid false-positive Routine on e.g. "Read design brief tomorrow 2pm")
     final hasExplicitDateAnchor = lower.contains('tomorrow') ||
         lower.contains('tmr') ||
-        RegExp(r'\bin\s+\d+\s+days?\b').hasMatch(lower) ||
+        RegExp(r'\bin\s+\d+\s+(days?|mins?|minutes?|hours?|hrs?)\b')
+            .hasMatch(lower) ||
         weekdays.length == 1;
     var type = ItemType.schedule;
     if (RegExp(r'\b(due|deadline|submit|assignment|exam|pay|bill)\b')
@@ -103,16 +179,47 @@ class QuickAddParser {
       type = ItemType.deadline;
     } else if (RegExp(r'\b(routine|habit|daily|every\s*day)\b').hasMatch(lower) ||
         freq == RepeatFrequency.daily ||
+        freq == RepeatFrequency.timesPerWeek ||
         (!hasExplicitDateAnchor &&
             RegExp(r'\b(stretch|meditate|workout)\b').hasMatch(lower))) {
       type = ItemType.routine;
+    }
+
+    // Explicit duration ("for 90m", "for 2h")
+    int? explicitDurationMins;
+    final durMatch = RegExp(
+      r'\bfor\s+(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?)\b',
+      caseSensitive: false,
+    ).firstMatch(lower);
+    if (durMatch != null) {
+      final n = int.tryParse(durMatch.group(1)!) ?? 60;
+      explicitDurationMins =
+          durMatch.group(2)!.toLowerCase().startsWith('h') ? n * 60 : n;
+    }
+
+    // Relative time ("in 45m", "in 2h")
+    DateTime? relativeStart;
+    final relMatch = RegExp(
+      r'\bin\s+(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?)\b',
+      caseSensitive: false,
+    ).firstMatch(lower);
+    if (relMatch != null) {
+      final n = int.tryParse(relMatch.group(1)!) ?? 30;
+      final mins = relMatch.group(2)!.toLowerCase().startsWith('h') ? n * 60 : n;
+      relativeStart = clock.add(Duration(minutes: mins));
     }
 
     // Date resolution
     var targetDate = DateTime(clock.year, clock.month, clock.day);
     final inDaysMatch =
         RegExp(r'\bin\s+(\d+)\s+days?\b', caseSensitive: false).firstMatch(lower);
-    if (lower.contains('tomorrow') || lower.contains('tmr')) {
+    if (relativeStart != null) {
+      targetDate = DateTime(
+        relativeStart.year,
+        relativeStart.month,
+        relativeStart.day,
+      );
+    } else if (lower.contains('tomorrow') || lower.contains('tmr')) {
       targetDate = targetDate.add(const Duration(days: 1));
     } else if (inDaysMatch != null) {
       final n = int.tryParse(inDaysMatch.group(1)!) ?? 1;
@@ -126,9 +233,10 @@ class QuickAddParser {
       targetDate = targetDate.add(const Duration(days: 2));
     }
 
-    // Time resolution (e.g. "9am", "14:30", "7:30 pm", "09:00-10:30")
-    int hour = type == ItemType.deadline ? 18 : (clock.hour + 1).clamp(8, 21);
-    int minute = 0;
+    // Time resolution
+    int hour = relativeStart?.hour ??
+        (type == ItemType.deadline ? 18 : (clock.hour + 1).clamp(8, 21));
+    int minute = relativeStart?.minute ?? 0;
     int? endHour;
     int? endMinute;
 
@@ -152,7 +260,7 @@ class QuickAddParser {
       minute = s.$2;
       endHour = e.$1;
       endMinute = e.$2;
-    } else {
+    } else if (relativeStart == null) {
       final singleMatch = RegExp(
         r'\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b([01]?\d|2[0-3]):([0-5]\d)\b',
         caseSensitive: false,
@@ -173,11 +281,11 @@ class QuickAddParser {
       }
     }
 
-    // Clean title: strip schedule/date/time/priority tokens cleanly
+    // Clean title
     final cleanedTitle = text
         .replaceAll(
           RegExp(
-            r'\b(today|tomorrow|tmr|daily|every\s*day|weekly|every\s*week|every\s*2\s*weeks?|biweekly|alternating(\s*weeks?)?|weekdays?|monthly|in\s+\d+\s+days?)\b',
+            r'\b(today|tomorrow|tmr|daily|every\s*day|every\s+\d+\s+days?|weekly|every\s*week|every\s*2\s*weeks?|biweekly|alternating(\s*weeks?)?|weekdays?|monthly|every\s*month|yearly|annually|every\s*year|in\s+\d+\s+(days?|m|min|mins|minutes?|h|hr|hrs|hours?)|for\s+\d+\s*(m|min|mins|minutes?|h|hr|hrs|hours?)|[1-7]\s*(x|×|times?)\s*(a|per|\/)\s*week|(1st|2nd|3rd|4th|last))\b',
             caseSensitive: false,
           ),
           '',
@@ -214,15 +322,22 @@ class QuickAddParser {
     final finalTitle = cleanedTitle.isEmpty ? input.trim() : cleanedTitle;
     final start =
         DateTime(targetDate.year, targetDate.month, targetDate.day, hour, minute);
-    final end = endHour != null
-        ? DateTime(
-            targetDate.year,
-            targetDate.month,
-            targetDate.day,
-            endHour,
-            endMinute ?? 0,
-          )
-        : start.add(const Duration(minutes: 60));
+    DateTime end;
+    if (endHour != null) {
+      end = DateTime(
+        targetDate.year,
+        targetDate.month,
+        targetDate.day,
+        endHour,
+        endMinute ?? 0,
+      );
+      // Support overnight spans cleanly (e.g. 23:00-01:00 -> next day 01:00)
+      if (!end.isAfter(start)) {
+        end = end.add(const Duration(days: 1));
+      }
+    } else {
+      end = start.add(Duration(minutes: explicitDurationMins ?? 60));
+    }
 
     final effectiveRule = RepeatRule(
       frequency: freq == RepeatFrequency.none && type == ItemType.routine
@@ -232,6 +347,8 @@ class QuickAddParser {
               : freq),
       interval: interval,
       weekdays: weekdays,
+      nthWeek: nthWeek,
+      timesPerWeek: timesPerWeek,
     );
 
     return QuickAddResult(
@@ -242,6 +359,8 @@ class QuickAddParser {
       dueAt: type == ItemType.deadline ? start : null,
       repeatRule: effectiveRule,
       priority: priority,
+      tag: tag,
+      reminderOffsetsMinutes: reminderOffsets,
     );
   }
 
@@ -278,8 +397,8 @@ class TimetableParser {
           ? parsed.repeatRule.weekdays
           : [parsed.startAt?.weekday ?? now.weekday];
 
-      final start = parsed.startAt ??
-          DateTime(now.year, now.month, now.day, 9, 0);
+      final start =
+          parsed.startAt ?? DateTime(now.year, now.month, now.day, 9, 0);
       final end = parsed.endAt ?? start.add(const Duration(minutes: 60));
 
       items.add(
@@ -297,6 +416,7 @@ class TimetableParser {
             weekdays: weekdays,
           ),
           priority: ItemPriority.medium,
+          tag: parsed.tag,
           updatedAt: now,
         ),
       );

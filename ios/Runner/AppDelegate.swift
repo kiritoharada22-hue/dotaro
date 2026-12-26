@@ -14,6 +14,7 @@ import WidgetKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var liveActivityChannel: FlutterMethodChannel?
   private var widgetSyncChannel: FlutterMethodChannel?
+  private var audioChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -46,6 +47,56 @@ import WidgetKit
         self?.handleWidgetSyncCall(call: call, result: result)
       }
       self.widgetSyncChannel = widgetChannel
+
+      let audio = FlutterMethodChannel(
+        name: "app.dotaro/audio",
+        binaryMessenger: registrar.messenger()
+      )
+      audio.setMethodCallHandler { [weak self] call, result in
+        self?.handleAudioCall(call: call, result: result)
+      }
+      self.audioChannel = audio
+    }
+  }
+
+  private func handleAudioCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any]
+    switch call.method {
+    case "startAmbient":
+      let mode = (args?["mode"] as? String) ?? "rain"
+      let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.55
+      DotaroAudioEngine.shared.startAmbient(mode: mode, volume: volume)
+      result(true)
+
+    case "setAmbientVolume":
+      let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.55
+      DotaroAudioEngine.shared.setAmbientVolume(volume)
+      result(true)
+
+    case "stopAmbient":
+      DotaroAudioEngine.shared.stopAmbient()
+      result(true)
+
+    case "playStream":
+      guard let url = args?["url"] as? String else {
+        result(false)
+        return
+      }
+      let title = (args?["title"] as? String) ?? "Dotaro Radio"
+      let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.72
+      result(DotaroAudioEngine.shared.playStream(urlString: url, title: title, volume: volume))
+
+    case "setStreamVolume":
+      let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.72
+      DotaroAudioEngine.shared.setStreamVolume(volume)
+      result(true)
+
+    case "stopStream":
+      DotaroAudioEngine.shared.stopStream()
+      result(true)
+
+    default:
+      result(FlutterMethodNotImplemented)
     }
   }
 
@@ -74,6 +125,18 @@ import WidgetKit
   }
 
   private func handleLiveActivityCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "drainPendingNativeActions" {
+      var payload: [String: Any] = [
+        "toggledRoutineIds": DotaroSharedStore.drainPendingToggledRoutines(),
+        "siriInboxTitles": DotaroSharedStore.drainPendingSiriInbox()
+      ]
+      if let mins = DotaroSharedStore.consumePendingStartFocus() {
+        payload["startFocusMinutes"] = mins
+      }
+      result(payload)
+      return
+    }
+
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       switch call.method {

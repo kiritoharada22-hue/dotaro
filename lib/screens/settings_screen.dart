@@ -232,6 +232,150 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _exportIcs() async {
+    final ics = widget.controller.exportIcsContent();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Calendar Export (.ics)'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Standard RFC 5545 iCalendar file — works offline with Apple Calendar, Google Calendar, Outlook, and university timetables.',
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 140,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.black12,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    ics,
+                    style:
+                        const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              await Clipboard.setData(ClipboardData(text: ics));
+              if (ctx.mounted) Navigator.pop(ctx);
+              messenger.showSnackBar(
+                const SnackBar(content: Text('Copied .ics calendar to clipboard')),
+              );
+            },
+            child: const Text('Copy .ics'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await SharePlus.instance.share(
+                  ShareParams(
+                    text: ics,
+                    subject: 'Dotaro Calendar (.ics)',
+                  ),
+                );
+              } catch (_) {
+                await Clipboard.setData(ClipboardData(text: ics));
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Copied .ics calendar to clipboard.'),
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _importIcs() async {
+    final pasteCtrl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Import Calendar (.ics)'),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final f = await FilePicker.pickFile(
+                        type: FileType.custom,
+                        allowedExtensions: const ['ics', 'txt'],
+                      );
+                      if (f != null) {
+                        final bytes = await f.readAsBytes();
+                        setDlg(() => pasteCtrl.text = utf8.decode(bytes));
+                      }
+                    } catch (_) {}
+                  },
+                  icon: const Icon(LucideIcons.calendarPlus, size: 16),
+                  label: const Text('Pick .ics Calendar File'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pasteCtrl,
+                  maxLines: 6,
+                  decoration: const InputDecoration(
+                    hintText: 'Or paste BEGIN:VCALENDAR ... here',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, pasteCtrl.text.trim()),
+              child: const Text('Import'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (raw == null || raw.isEmpty) return;
+    final count = await widget.controller.importIcsContent(raw);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count == 0
+                ? 'No new events found in .ics file.'
+                : 'Imported $count calendar event${count == 1 ? '' : 's'} into Dotaro.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _confirmClearAll() async {
     final p = TempoPalette.of(context);
     final confirmed = await showDialog<bool>(
@@ -308,9 +452,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 14),
               ClayMorphSegmentBar(
-                labels: const ['System', 'Light', 'Espresso'],
+                labels: const ['System', 'Porcelain', 'Obsidian'],
                 selectedIndex: _themeModeIndex(s.themeMode),
-                activeColor: p.schedule,
+                activeColor: p.isDark ? p.schedule : p.textPrimary,
                 onSelected: (idx) {
                   final mode = idx == 0
                       ? ThemeMode.system
@@ -363,6 +507,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     );
                   },
                 ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Focus Haptic Time-Pulse'),
+                subtitle: const Text(
+                  'Subtle halfway & 5-min remaining ceramic pulse in Focus Room',
+                ),
+                value: s.hapticPulseEnabled,
+                onChanged: (v) =>
+                    ctrl.updateSettings(s.copyWith(hapticPulseEnabled: v)),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Daily Calm Capacity',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: const [240, 360, 480, 600].map((mins) {
+                  return ClayChip(
+                    label: '${mins ~/ 60}h / day',
+                    selected: s.dailyCapacityMinutes == mins,
+                    color: p.routine,
+                    onTap: () => ctrl.updateSettings(
+                      s.copyWith(dailyCapacityMinutes: mins),
+                    ),
+                  );
+                }).toList(),
               ),
               const SizedBox(height: 8),
               SwitchListTile(
@@ -641,6 +816,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     selected: false,
                     color: p.schedule,
                     onTap: _restoreBackup,
+                  ),
+                  ClayChip(
+                    label: 'Export .ics',
+                    icon: LucideIcons.calendarArrowUp,
+                    selected: false,
+                    color: p.deadline,
+                    onTap: _exportIcs,
+                  ),
+                  ClayChip(
+                    label: 'Import .ics',
+                    icon: LucideIcons.calendarArrowDown,
+                    selected: false,
+                    color: p.routine,
+                    onTap: _importIcs,
                   ),
                   ClayChip(
                     label: 'Share Summary',

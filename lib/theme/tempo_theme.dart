@@ -2,8 +2,8 @@
 import 'package:google_fonts/google_fonts.dart';
 
 enum TempoThemePreset {
-  candySky('Sculpey Studio', 'Warm putty, cerulean, terracotta & sage'),
-  sunsetPeach('Terracotta Sun', 'Warm sand, burnt clay, ochre & olive'),
+  candySky('Dotaro Porcelain', 'Luminous pearl, indigo, coral & obsidian'),
+  sunsetPeach('Terracotta Sun', 'Warm linen, burnt clay, ochre & olive'),
   matchaMint('Matcha Kiln', 'Oat porcelain, celadon sage & persimmon'),
   lavenderDream('Plum Ceramic', 'Warm dove, dusty plum & eucalyptus'),
   berryPop('Coastal Stone', 'Shell linen, fjord blue & coral clay');
@@ -153,66 +153,66 @@ class TempoPalette extends ThemeExtension<TempoPalette> {
             ? const TempoPalette(
                 isDark: true,
                 preset: TempoThemePreset.candySky,
-                schedule: Color(0xFF77A8DE),
-                scheduleSoft: Color(0xFF283442),
-                scheduleCard: Color(0xFF242B34),
-                deadline: Color(0xFFEA8473),
-                deadlineSoft: Color(0xFF422A27),
-                deadlineCard: Color(0xFF332422),
-                routine: Color(0xFF72C69F),
-                routineSoft: Color(0xFF233830),
-                routineCard: Color(0xFF212E29),
-                accent: Color(0xFFE6A756),
-                accentSoft: Color(0xFF3C3023),
-                accentSecondary: Color(0xFFDF8C8C),
-                sunshine: Color(0xFFEBC066),
-                sunshineCard: Color(0xFF362D21),
-                canvasBg: Color(0xFF1A1614), // Warm espresso clay
-                canvasBgBottom: Color(0xFF1F1A17),
-                claySurface: Color(0xFF26201D),
-                claySurfaceElevated: Color(0xFF302925),
-                clayWell: Color(0xFF151210),
-                clayBorder: Color(0xFF3E3530),
-                clayHighlight: Color(0x38FFF5E6),
-                clayShadow: Color(0xCC0A0706),
-                textPrimary: Color(0xFFF7F1E8),
-                textSecondary: Color(0xFFD2C7BC),
-                textMuted: Color(0xFF9C9085),
-                warning: Color(0xFFEBB854),
-                success: Color(0xFF72C69F),
-                danger: Color(0xFFE87266),
+                schedule: Color(0xFF837FF2), // Dotaro logo luminous periwinkle bead
+                scheduleSoft: Color(0xFF23223A),
+                scheduleCard: Color(0xFF1A1A28),
+                deadline: Color(0xFFF27968), // Dotaro logo sculpted coral bead
+                deadlineSoft: Color(0xFF3A2221),
+                deadlineCard: Color(0xFF281A1B),
+                routine: Color(0xFF49C49B), // Fresh jade celadon bead
+                routineSoft: Color(0xFF1B332C),
+                routineCard: Color(0xFF172622),
+                accent: Color(0xFFA08DF2),
+                accentSoft: Color(0xFF28233A),
+                accentSecondary: Color(0xFFE8919E),
+                sunshine: Color(0xFFF0C165), // Logo buttercream bead
+                sunshineCard: Color(0xFF2E281B),
+                canvasBg: Color(0xFF0E0E13), // Velvet Obsidian Studio
+                canvasBgBottom: Color(0xFF13131A),
+                claySurface: Color(0xFF181821), // Satin Dark Porcelain
+                claySurfaceElevated: Color(0xFF21212D),
+                clayWell: Color(0xFF121219),
+                clayBorder: Color(0xFF2A2A38),
+                clayHighlight: Color(0x28FFFFFF),
+                clayShadow: Color(0xD8050508),
+                textPrimary: Color(0xFFF6F6FA),
+                textSecondary: Color(0xFFBBBACE),
+                textMuted: Color(0xFF828196),
+                warning: Color(0xFFF0C165),
+                success: Color(0xFF49C49B),
+                danger: Color(0xFFF27366),
               )
             : const TempoPalette(
                 isDark: false,
                 preset: TempoThemePreset.candySky,
-                schedule: Color(0xFF4A7FB5), // Alarm-clock cerulean
-                scheduleSoft: Color(0xFFE2ECF6),
-                scheduleCard: Color(0xFFF3F6F9),
-                deadline: Color(0xFFD96452), // Hourglass & tomato terracotta
-                deadlineSoft: Color(0xFFF9E5E0),
-                deadlineCard: Color(0xFFFCF4F1),
-                routine: Color(0xFF47A67D), // Flame & sprout sage mint
-                routineSoft: Color(0xFFDEF2E8),
-                routineCard: Color(0xFFF2F9F5),
-                accent: Color(0xFF8B6A9E), // Stacked-tray dusty lavender clay
-                accentSoft: Color(0xFFEEE8F2),
-                accentSecondary: Color(0xFFD98791), // Dusty rose clay
-                sunshine: Color(0xFFDFAB42), // Clock-bell butter ochre
-                sunshineCard: Color(0xFFFAF3E1),
-                canvasBg: Color(0xFFF5EFE6), // Warm putty studio paper
-                canvasBgBottom: Color(0xFFF1E9DD),
-                claySurface: Color(0xFFFFFDF9), // Warm porcelain
+                schedule: Color(0xFF6661E8), // Logo periwinkle indigo clay bead
+                scheduleSoft: Color(0xFFECEBFC),
+                scheduleCard: Color(0xFFF6F5FE),
+                deadline: Color(0xFFEC6454), // Logo coral vermilion clay bead
+                deadlineSoft: Color(0xFFFDEAE7),
+                deadlineCard: Color(0xFFFEF6F5),
+                routine: Color(0xFF2DA87F), // Sculpted celadon jade clay bead
+                routineSoft: Color(0xFFE3F5EE),
+                routineCard: Color(0xFFF3FAF7),
+                accent: Color(0xFF7A68DF), // Soft iris studio ribbon
+                accentSoft: Color(0xFFF0EEFA),
+                accentSecondary: Color(0xFFE07B8B),
+                sunshine: Color(0xFFE6B04A), // Logo warm cream-ochre bead
+                sunshineCard: Color(0xFFFDF6E8),
+                canvasBg: Color(0xFFF5F4F8), // Luminous pearl studio canvas
+                canvasBgBottom: Color(0xFFEEEEF5),
+                claySurface: Color(0xFFFFFFFF), // Pure satin porcelain
                 claySurfaceElevated: Color(0xFFFFFFFF),
-                clayWell: Color(0xFFEBE3D7),
-                clayBorder: Color(0xFFE7DDD0),
+                clayWell: Color(0xFFEBEBF2),
+                clayBorder: Color(0xFFE3E2EC),
                 clayHighlight: Color(0xFFFFFFFF),
-                clayShadow: Color(0xFFB5A48F), // Warm taupe shadow
-                textPrimary: Color(0xFF2A221E), // Warm dark espresso ink
-                textSecondary: Color(0xFF5D524A),
-                textMuted: Color(0xFF8A7D73),
-                warning: Color(0xFFC98A2B),
-                success: Color(0xFF3E9972),
-                danger: Color(0xFFC94F42),
+                clayShadow: Color(0xFFABA9BE), // Soft cool-warm studio shadow
+                textPrimary: Color(0xFF17161F), // Crisp obsidian editorial ink
+                textSecondary: Color(0xFF4F4E5E),
+                textMuted: Color(0xFF858496),
+                warning: Color(0xFFD69324),
+                success: Color(0xFF279670),
+                danger: Color(0xFFD94A3D),
               );
 
       case TempoThemePreset.sunsetPeach:
@@ -542,43 +542,47 @@ class TempoTheme {
     );
 
     final textTheme = baseText.copyWith(
-      displayLarge: GoogleFonts.fredoka(
-        fontSize: 32,
-        fontWeight: FontWeight.w500,
+      displayLarge: GoogleFonts.outfit(
+        fontSize: 34,
+        fontWeight: FontWeight.w600,
         color: palette.textPrimary,
-        letterSpacing: -0.4,
+        letterSpacing: -0.9,
+        height: 1.08,
+      ),
+      displaySmall: GoogleFonts.outfit(
+        fontSize: 27,
+        fontWeight: FontWeight.w600,
+        color: palette.textPrimary,
+        letterSpacing: -0.6,
         height: 1.12,
       ),
-      displaySmall: GoogleFonts.fredoka(
-        fontSize: 26,
-        fontWeight: FontWeight.w500,
+      headlineMedium: GoogleFonts.outfit(
+        fontSize: 22,
+        fontWeight: FontWeight.w600,
         color: palette.textPrimary,
-        letterSpacing: -0.3,
+        letterSpacing: -0.45,
+        height: 1.18,
       ),
-      headlineMedium: GoogleFonts.fredoka(
-        fontSize: 21,
-        fontWeight: FontWeight.w500,
-        color: palette.textPrimary,
-        letterSpacing: -0.2,
-      ),
-      titleLarge: GoogleFonts.fredoka(
+      titleLarge: GoogleFonts.outfit(
         fontSize: 18,
-        fontWeight: FontWeight.w500,
+        fontWeight: FontWeight.w600,
         color: palette.textPrimary,
+        letterSpacing: -0.25,
       ),
       titleMedium: GoogleFonts.plusJakartaSans(
-        fontSize: 15.5,
+        fontSize: 15,
+        fontWeight: FontWeight.w700,
+        color: palette.textPrimary,
+        letterSpacing: -0.15,
+      ),
+      titleSmall: GoogleFonts.plusJakartaSans(
+        fontSize: 13.5,
         fontWeight: FontWeight.w700,
         color: palette.textPrimary,
         letterSpacing: -0.1,
       ),
-      titleSmall: GoogleFonts.plusJakartaSans(
-        fontSize: 14,
-        fontWeight: FontWeight.w700,
-        color: palette.textPrimary,
-      ),
       bodyLarge: GoogleFonts.plusJakartaSans(
-        fontSize: 15.5,
+        fontSize: 15,
         fontWeight: FontWeight.w500,
         color: palette.textPrimary,
         height: 1.45,
@@ -587,7 +591,7 @@ class TempoTheme {
         fontSize: 13.5,
         fontWeight: FontWeight.w500,
         color: palette.textSecondary,
-        height: 1.45,
+        height: 1.42,
       ),
       bodySmall: GoogleFonts.plusJakartaSans(
         fontSize: 12,
@@ -599,12 +603,13 @@ class TempoTheme {
         fontSize: 13.5,
         fontWeight: FontWeight.w700,
         color: palette.textPrimary,
+        letterSpacing: -0.1,
       ),
       labelSmall: GoogleFonts.plusJakartaSans(
         fontSize: 11,
         fontWeight: FontWeight.w700,
         color: palette.textMuted,
-        letterSpacing: 0.4,
+        letterSpacing: 0.35,
       ),
     );
 
@@ -648,6 +653,24 @@ class TempoTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: palette.claySurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: palette.deadline,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: palette.schedule,
+          side: BorderSide(color: palette.clayBorder, width: 1.4),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,

@@ -15,6 +15,10 @@ import 'routines_hub_screen.dart';
 import 'timetable_scan_screen.dart';
 import 'widget_studio_screen.dart';
 
+/// Boutique Editorial All Dots & Studio Library:
+/// Replaces the bulky 2×2 pastel box grid with ONE crisp horizontal Studio
+/// Tools Strip so search, lenses, and a seamless `PorcelainGroupedList` take
+/// center stage immediately above the fold!
 class AllItemsScreen extends StatefulWidget {
   const AllItemsScreen({super.key, required this.controller});
 
@@ -28,6 +32,7 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
   static const _sortKeys = ['time', 'priority', 'updated'];
   String _query = '';
   String _filter = 'all';
+  String? _tagFilter;
   int _sortIndex = 0;
 
   Future<void> _handleDoneWithUndo(TempoItemModel item, DateTime now) async {
@@ -107,9 +112,13 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
       if (_query.trim().isNotEmpty) {
         final q = _query.trim().toLowerCase();
         if (!item.title.toLowerCase().contains(q) &&
-            !item.notes.toLowerCase().contains(q)) {
+            !item.notes.toLowerCase().contains(q) &&
+            !(item.tag ?? '').toLowerCase().contains(q)) {
           return false;
         }
+      }
+      if (_tagFilter != null && item.tag != _tagFilter) {
+        return false;
       }
       switch (_filter) {
         case 'inbox':
@@ -143,282 +152,262 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
       }
     });
 
-    final sessionLabel =
-        '${ctrl.focusSessions.length} ${ctrl.focusSessions.length == 1 ? 'session' : 'sessions'}';
-
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 128),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 132),
       children: [
-        Text('All Items', style: Theme.of(context).textTheme.displaySmall),
+        // Editorial Header
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Text(
+                'Library',
+                style: Theme.of(context).textTheme.displayLarge,
+              ),
+            ),
+            Text(
+              '$activeCount active',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
         const SizedBox(height: 16),
 
-        // Clean 2×2 Warm Ceramic Hub Tiles — each morphs seamlessly into its room!
-        Row(
-          children: [
-            Expanded(
-              child: _CeramicHubTile(
-                assetName: 'clay_pomodoro.png',
-                fallbackIcon: LucideIcons.timer,
-                title: 'Pomodoro',
-                subtitle: sessionLabel,
-                color: p.deadline,
-                cardColor: p.deadlineCard,
-                onTapWithContext: (tileCtx) {
-                  ClayMorphRoute.pushFromContext<void>(
-                    originContext: tileCtx,
-                    sourceColor: p.deadlineCard,
-                    sourceRadius: 24,
-                    builder: (_) => FocusScreen(controller: ctrl),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _CeramicHubTile(
-                assetName: 'clay_routine.png',
-                fallbackIcon: LucideIcons.flame,
-                title: 'Routines',
-                subtitle: 'Heatmap & timers',
-                color: p.routine,
-                cardColor: p.routineCard,
-                onTapWithContext: (tileCtx) {
-                  ClayMorphRoute.pushFromContext<void>(
-                    originContext: tileCtx,
-                    sourceColor: p.routineCard,
-                    sourceRadius: 24,
-                    builder: (_) => RoutinesHubScreen(controller: ctrl),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _CeramicHubTile(
-                assetName: 'clay_camera.png',
-                fallbackIcon: LucideIcons.camera,
-                title: 'Scan Table',
-                subtitle: 'Photo to events',
-                color: p.schedule,
-                cardColor: p.scheduleCard,
-                onTapWithContext: (tileCtx) {
-                  ClayMorphRoute.pushFromContext<void>(
-                    originContext: tileCtx,
-                    sourceColor: p.scheduleCard,
-                    sourceRadius: 24,
-                    builder: (_) => TimetableScanScreen(controller: ctrl),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _CeramicHubTile(
-                assetName: 'clay_widgets.png',
-                fallbackIcon: LucideIcons.layoutGrid,
-                title: 'Widgets',
-                subtitle: '3 live widgets',
-                color: p.accent,
-                cardColor: p.accentSoft,
-                onTapWithContext: (tileCtx) {
-                  ClayMorphRoute.pushFromContext<void>(
-                    originContext: tileCtx,
-                    sourceColor: p.accentSoft,
-                    sourceRadius: 24,
-                    builder: (_) => WidgetStudioScreen(controller: ctrl),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        // Brain Dump Inbox Triage Banner
-        Builder(
-          builder: (inboxCtx) => ClayCard(
-            borderRadius: 24,
-            elevation: 0.75,
-            surfaceColor: inboxCount > 0 ? p.sunshineCard : p.claySurface,
-            accentColor: inboxCount > 0 ? p.warning : p.accent,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            onTap: () => InboxTriageScreen.open(inboxCtx, controller: ctrl),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: (inboxCount > 0 ? p.warning : p.accent)
-                        .withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    LucideIcons.inbox,
-                    size: 20,
-                    color: inboxCount > 0 ? p.warning : p.accent,
-                  ),
+        // Sleek Horizontal Studio Instrument Dock (replaces 4 chunky boxes!)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(
+            children: [
+              _StudioDockPill(
+                label: 'Focus',
+                icon: LucideIcons.timer,
+                beadColor: p.deadline,
+                onTapWithContext: (ctx) => ClayMorphRoute.pushFromContext<void>(
+                  originContext: ctx,
+                  sourceColor: p.claySurface,
+                  sourceRadius: 20,
+                  builder: (_) => FocusScreen(controller: ctrl),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Brain Dump Inbox',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        inboxCount == 0
-                            ? 'Clear mind · tap to capture undated thoughts'
-                            : '$inboxCount undated ${inboxCount == 1 ? 'thought' : 'thoughts'} ready to triage',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
+              ),
+              const SizedBox(width: 9),
+              _StudioDockPill(
+                label: 'Routines',
+                icon: LucideIcons.flame,
+                beadColor: p.routine,
+                onTapWithContext: (ctx) => ClayMorphRoute.pushFromContext<void>(
+                  originContext: ctx,
+                  sourceColor: p.claySurface,
+                  sourceRadius: 20,
+                  builder: (_) => RoutinesHubScreen(controller: ctrl),
                 ),
-                if (inboxCount > 0)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: p.warning,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '$inboxCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
-                      ),
-                    ),
-                  )
-                else
-                  Icon(LucideIcons.chevronRight, size: 17, color: p.textMuted),
-              ],
-            ),
+              ),
+              const SizedBox(width: 9),
+              _StudioDockPill(
+                label: inboxCount > 0 ? 'Inbox ($inboxCount)' : 'Inbox',
+                icon: LucideIcons.inbox,
+                beadColor: p.sunshine,
+                onTapWithContext: (ctx) => InboxTriageScreen.open(
+                  ctx,
+                  controller: ctrl,
+                ),
+              ),
+              const SizedBox(width: 9),
+              _StudioDockPill(
+                label: 'Scan',
+                icon: LucideIcons.camera,
+                beadColor: p.schedule,
+                onTapWithContext: (ctx) => ClayMorphRoute.pushFromContext<void>(
+                  originContext: ctx,
+                  sourceColor: p.claySurface,
+                  sourceRadius: 20,
+                  builder: (_) => TimetableScanScreen(controller: ctrl),
+                ),
+              ),
+              const SizedBox(width: 9),
+              _StudioDockPill(
+                label: 'Widgets',
+                icon: LucideIcons.layoutGrid,
+                beadColor: p.accent,
+                onTapWithContext: (ctx) => ClayMorphRoute.pushFromContext<void>(
+                  originContext: ctx,
+                  sourceColor: p.claySurface,
+                  sourceRadius: 20,
+                  builder: (_) => WidgetStudioScreen(controller: ctrl),
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
 
-        // Clean recessed search capsule
-        ClayCard(
-          borderRadius: 22,
-          padding: const EdgeInsets.all(6),
-          elevation: 0.65,
-          child: TextField(
-            onChanged: (v) => setState(() => _query = v),
-            decoration: const InputDecoration(
-              hintText: 'Search items...',
-              prefixIcon: Icon(LucideIcons.search, size: 18),
-              fillColor: Colors.transparent,
-            ),
+        // Minimal recessed search capsule
+        TextField(
+          onChanged: (v) => setState(() => _query = v),
+          decoration: const InputDecoration(
+            hintText: 'Search dots, notes, #tags...',
+            prefixIcon: Icon(LucideIcons.search, size: 17),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
-        // Filter chips
+        // Type Filter Strip
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
               ClayChip(
-                label: 'All ($activeCount)',
+                label: 'All',
                 selected: _filter == 'all',
                 color: p.textPrimary,
                 onTap: () => setState(() => _filter = 'all'),
               ),
-              const SizedBox(width: 8),
-              ClayChip(
-                label: inboxCount > 0 ? 'Inbox ($inboxCount)' : 'Inbox',
-                color: p.warning,
-                selected: _filter == 'inbox',
-                onTap: () => setState(() => _filter = 'inbox'),
-              ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 7),
               ClayChip(
                 label: 'Schedule',
                 color: p.schedule,
                 selected: _filter == 'schedule',
                 onTap: () => setState(() => _filter = 'schedule'),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 7),
               ClayChip(
                 label: 'Deadline',
                 color: p.deadline,
                 selected: _filter == 'deadline',
                 onTap: () => setState(() => _filter = 'deadline'),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 7),
               ClayChip(
                 label: 'Routine',
                 color: p.routine,
                 selected: _filter == 'routine',
                 onTap: () => setState(() => _filter = 'routine'),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 7),
+              ClayChip(
+                label: 'Inbox',
+                color: p.sunshine,
+                selected: _filter == 'inbox',
+                onTap: () => setState(() => _filter = 'inbox'),
+              ),
+              const SizedBox(width: 7),
               ClayChip(
                 label: 'Done',
                 color: p.success,
                 selected: _filter == 'done',
                 onTap: () => setState(() => _filter = 'done'),
               ),
-              const SizedBox(width: 8),
-              ClayChip(
-                label: archivedCount > 0 ? 'Archived ($archivedCount)' : 'Archived',
-                color: p.textMuted,
-                selected: _filter == 'archived',
-                onTap: () => setState(() => _filter = 'archived'),
-              ),
+              if (archivedCount > 0 || _filter == 'archived') ...[
+                const SizedBox(width: 7),
+                ClayChip(
+                  label: 'Archived ($archivedCount)',
+                  color: p.textMuted,
+                  selected: _filter == 'archived',
+                  onTap: () => setState(() => _filter = 'archived'),
+                ),
+              ],
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
 
-        // Unified morphing sort bar
+        // Quiet Ceramic Tag Lenses (evenly distributed — zero right-edge clip!)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (final t in ItemTag.values)
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setState(
+                  () => _tagFilter = _tagFilter == t.key ? null : t.key,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _tagFilter == t.key
+                        ? _tagColor(p, t)
+                            .withValues(alpha: p.isDark ? 0.25 : 0.14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DotaroBead(color: _tagColor(p, t), size: 7),
+                      const SizedBox(width: 5),
+                      Text(
+                        t.label,
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelSmall
+                            ?.copyWith(
+                              color: _tagFilter == t.key
+                                  ? _tagColor(p, t)
+                                  : p.textSecondary,
+                              fontWeight: _tagFilter == t.key
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
         ClayMorphSegmentBar(
           labels: const ['By Time', 'Priority', 'Updated'],
           selectedIndex: _sortIndex,
-          height: 38,
+          height: 36,
+          activeColor: p.isDark ? p.schedule : p.textPrimary,
           onSelected: (idx) => setState(() => _sortIndex = idx),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
 
         if (filtered.isEmpty)
-          ClayCard(
+          GlassSurface(
+            borderRadius: 24,
             padding: const EdgeInsets.all(24),
             child: Center(
               child: Text(
-                'No matching items found.',
+                'No matching dots found.',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
           )
         else
-          ...filtered.map((item) {
-            final comp = ctrl.completionStateFor(item.id, now);
-            final done =
-                item.type == ItemType.routine || item.repeatRule.isRepeating
-                    ? comp == CompletionState.done
-                    : item.isDone;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: TempoItemCard(
+          PorcelainGroupedList(
+            children: filtered.map((item) {
+              final comp = ctrl.completionStateFor(item.id, now);
+              final done =
+                  item.type == ItemType.routine || item.repeatRule.isRepeating
+                      ? comp == CompletionState.done
+                      : item.isDone;
+              return TempoItemCard(
+                grouped: true,
                 item: item,
                 isDone: done,
                 isSkipped: comp == CompletionState.skipped,
                 streak: item.type == ItemType.routine
                     ? ctrl.streakFor(item, today: now)
                     : null,
+                routineProgress: item.isQuantityRoutine
+                    ? ctrl.routineProgressFor(item.id, now)
+                    : 0,
+                onStepProgress: item.isQuantityRoutine
+                    ? (delta) =>
+                        ctrl.stepRoutineProgress(item, delta, day: now)
+                    : null,
                 onToggleDone: () => _handleDoneWithUndo(item, now),
                 onSnooze: () => _handleSnoozeWithUndo(item),
                 onLongPress: () async {
-                  final picked = await showSmartSnoozeSheet(context, item: item);
+                  final picked =
+                      await showSmartSnoozeSheet(context, item: item);
                   if (picked != null) {
                     await _handleSnoozeWithUndo(item, until: picked);
                   }
@@ -434,65 +423,53 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
                     ),
                   );
                 },
-              ),
-            );
-          }),
+              );
+            }).toList(),
+          ),
       ],
     );
   }
+
+  Color _tagColor(TempoPalette p, ItemTag t) => switch (t) {
+        ItemTag.work => p.schedule,
+        ItemTag.study => p.accent,
+        ItemTag.health => p.routine,
+        ItemTag.personal => p.sunshine,
+      };
 }
 
-class _CeramicHubTile extends StatelessWidget {
-  const _CeramicHubTile({
-    required this.assetName,
-    required this.fallbackIcon,
-    required this.title,
-    required this.subtitle,
-    required this.color,
-    required this.cardColor,
+class _StudioDockPill extends StatelessWidget {
+  const _StudioDockPill({
+    required this.label,
+    required this.icon,
+    required this.beadColor,
     required this.onTapWithContext,
   });
 
-  final String assetName;
-  final IconData fallbackIcon;
-  final String title;
-  final String subtitle;
-  final Color color;
-  final Color cardColor;
-  final void Function(BuildContext tileCtx) onTapWithContext;
+  final String label;
+  final IconData icon;
+  final Color beadColor;
+  final void Function(BuildContext ctx) onTapWithContext;
 
   @override
   Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
     return Builder(
-      builder: (tileCtx) => ClayCard(
-        surfaceColor: cardColor,
-        accentColor: color,
-        borderRadius: 24,
-        elevation: 0.85,
-        padding: const EdgeInsets.fromLTRB(16, 14, 14, 15),
-        onTap: () => onTapWithContext(tileCtx),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (pillCtx) => ClayCard(
+        borderRadius: 20,
+        elevation: 0.7,
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        onTap: () => onTapWithContext(pillCtx),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ClaySculpture(
-              assetName: assetName,
-              fallbackIcon: fallbackIcon,
-              fallbackColor: color,
-              size: 52,
-            ),
-            const SizedBox(height: 10),
+            DotaroBead(color: beadColor, size: 10),
+            const SizedBox(width: 8),
+            Icon(icon, size: 15, color: p.textPrimary),
+            const SizedBox(width: 6),
             Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+              label,
+              style: Theme.of(context).textTheme.titleSmall,
             ),
           ],
         ),

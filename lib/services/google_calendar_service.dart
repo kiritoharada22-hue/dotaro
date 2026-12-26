@@ -206,6 +206,16 @@ class GoogleCalendarService {
         return 'RRULE:FREQ=WEEKLY;INTERVAL=$iv${days.isNotEmpty ? ';BYDAY=$days' : ''}$untilPart';
       case RepeatFrequency.monthly:
         return 'RRULE:FREQ=MONTHLY;INTERVAL=${rule.interval}$untilPart';
+      case RepeatFrequency.yearly:
+        return 'RRULE:FREQ=YEARLY;INTERVAL=${rule.interval}$untilPart';
+      case RepeatFrequency.nthWeekday:
+        final wd = rule.weekdays.isNotEmpty
+            ? (byDayNames[rule.weekdays.first] ?? 'MO')
+            : 'MO';
+        final nth = rule.nthWeek ?? 1;
+        return 'RRULE:FREQ=MONTHLY;BYDAY=$nth$wd$untilPart';
+      case RepeatFrequency.timesPerWeek:
+        return null;
     }
   }
 }

@@ -39,8 +39,6 @@ const String _pendingNotifActionsKey = 'tempo_pending_notif_actions_v1';
 Future<void> tempoBackgroundNotificationHandler(
   NotificationResponse response,
 ) async {
-  // Persist background notification actions safely so TempoController processes
-  // them immediately on resume/launch (avoids unsafe Drift open in bg isolate).
   try {
     final payload = response.payload;
     final action = response.actionId?.isNotEmpty == true
@@ -52,13 +50,13 @@ Future<void> tempoBackgroundNotificationHandler(
     existing.add(jsonEncode({'itemId': payload, 'action': action}));
     await prefs.setStringList(_pendingNotifActionsKey, existing);
   } catch (e) {
-    debugPrint('Tempo background notification persist error: $e');
+    debugPrint('Dotaro background notification persist error: $e');
   }
 }
 
-/// Manages escalating reminders, snooze/done actions, morning/evening summaries,
-/// quiet hours, configurable schedule lead time, exact alarms with graceful
-/// fallback, Pomodoro wall-clock alerts, and the iOS-ready 60-slot cap.
+/// Manages multi-day repeating reminders, completion-aware suppression,
+/// escalating + same-day deadline alerts, per-item custom reminder offsets,
+/// quiet hours, custom ceramic WAV chimes, and the iOS-safe 60-slot cap.
 class NotificationService {
   NotificationService();
 
@@ -128,7 +126,6 @@ class NotificationService {
     _initialized = true;
   }
 
-  /// Checks if the app was cold-launched by tapping a notification.
   Future<(String, String)?> getInitialLaunchAction() async {
     if (kIsWeb || !_initialized) return null;
     try {
@@ -147,7 +144,6 @@ class NotificationService {
     return null;
   }
 
-  /// Drains any Done/Snooze actions queued while the app was backgrounded.
   Future<List<(String, String)>> drainPendingBackgroundActions() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -178,22 +174,48 @@ class NotificationService {
     onActionReceived?.call(payload, action);
   }
 
-  /// Pure-Dart planner that builds escalating reminders, start-by alerts,
-  /// schedule reminders (using configurable lead time), snoozes, and summaries
-  /// while enforcing quiet hours and the iOS-ready 60-slot pending cap.
+  static String _formatLeadLabel(int mins) {
+    if (mins <= 0) return 'Starting now';
+    if (mins >= 1440 && mins % 1440 == 0) {
+      final d = mins ~/ 1440;
+      return d == 1 ? 'In 1 day' : 'In $d days';
+    }
+    if (mins >= 60 && mins % 60 == 0) {
+      final h = mins ~/ 60;
+      return h == 1 ? 'In 1 hour' : 'In $h hours';
+    }
+    return 'In $mins min';
+  }
+
+  /// Pure-Dart reminder planner:
+  /// - Pre-schedules next 7 upcoming occurrences for repeating schedules/routines
+  /// - Pre-schedules next 7 morning & evening summaries
+  /// - Skips any occurrence already completed or skipped (zero early-done nagging!)
+  /// - Covers same-day deadlines (`1h`, `15m`, `At due time`) + 7d/3d/1d/3h escalation
+  /// - Honors per-item custom `reminderOffsetsMinutes` (including `[]` muted!)
   static List<PlannedReminder> planUpcomingReminders({
     required List<TempoItemModel> items,
     required AppSettings settings,
     required DateTime now,
+    List<CompletionRecord> completions = const [],
     int maxSlots = maxPendingSlots,
   }) {
     final candidates = <PlannedReminder>[];
-    final leadMinutes = settings.scheduleReminderLeadMinutes.clamp(0, 120);
+    final defaultLeadMinutes = settings.scheduleReminderLeadMinutes.clamp(0, 120);
+
+    // Lookup set of completed or skipped `(itemId, dateKey)` pairs
+    final settledKeys = <String>{};
+    for (final c in completions) {
+      if (c.state == CompletionState.done ||
+          c.state == CompletionState.skipped) {
+        settledKeys.add('${c.itemId}_${c.dateKey}');
+      }
+    }
 
     for (final item in items) {
       if (item.isDeleted || item.status != ItemStatus.active) continue;
 
-      // Active snooze takes priority
+      // Active snooze takes priority even if item has custom offsets
       if (item.snoozedUntil != null && item.snoozedUntil!.isAfter(now)) {
         candidates.add(
           PlannedReminder(
@@ -209,38 +231,77 @@ class NotificationService {
         );
       }
 
+      // Per-item muted (`reminderOffsetsMinutes == []`) skips regular reminders
+      if (item.isMuted) continue;
+
       if (item.type == ItemType.deadline && item.dueAt != null) {
         final due = item.dueAt!;
-        final stages = <(Duration, String, String, bool)>[
-          (const Duration(days: 7), 'escalate_7d', '7 days left', false),
-          (const Duration(days: 3), 'escalate_3d', '3 days left', false),
-          (const Duration(days: 1), 'escalate_1d', 'Due tomorrow', true),
-          (const Duration(hours: 3), 'escalate_3h', '3 hours left!', true),
-        ];
+        final customOffsets = item.reminderOffsetsMinutes;
 
-        for (final stage in stages) {
-          final rawTime = due.subtract(stage.$1);
-          if (!rawTime.isAfter(now)) continue;
-          final adjusted = _applyQuietHours(
-            rawTime,
-            settings: settings,
-            urgent: stage.$4 || item.priority == ItemPriority.urgent,
-          );
-          if (!adjusted.isAfter(now)) continue;
-          candidates.add(
-            PlannedReminder(
-              id: '${item.id}_${stage.$2}',
-              itemId: item.id,
-              notificationId: _stableId('${item.id}_${stage.$2}'),
-              fireAt: adjusted,
-              kind: stage.$2,
-              title: '${item.title} (${stage.$3})',
-              body: item.notes.isNotEmpty
-                  ? item.notes
-                  : 'Priority: ${item.priority.label}',
-              urgent: stage.$4,
-            ),
-          );
+        if (customOffsets != null && customOffsets.isNotEmpty) {
+          for (final mins in customOffsets) {
+            final rawTime = due.subtract(Duration(minutes: mins));
+            if (!rawTime.isAfter(now)) continue;
+            final urgent = mins <= 180 || item.priority == ItemPriority.urgent;
+            final adjusted = _applyQuietHours(
+              rawTime,
+              settings: settings,
+              urgent: urgent,
+            );
+            if (!adjusted.isAfter(now)) continue;
+            candidates.add(
+              PlannedReminder(
+                id: '${item.id}_custom_${mins}m',
+                itemId: item.id,
+                notificationId: _stableId('${item.id}_custom_${mins}m'),
+                fireAt: adjusted,
+                kind: 'deadline_custom',
+                title: mins == 0
+                    ? 'Due now: ${item.title}'
+                    : '${item.title} (${_formatLeadLabel(mins)})',
+                body: item.notes.isNotEmpty
+                    ? item.notes
+                    : 'Priority: ${item.priority.label}',
+                urgent: urgent,
+              ),
+            );
+          }
+        } else {
+          // Full escalation including same-day 1h, 15m, and At due time!
+          final stages = <(Duration, String, String, bool)>[
+            (const Duration(days: 7), 'escalate_7d', '7 days left', false),
+            (const Duration(days: 3), 'escalate_3d', '3 days left', false),
+            (const Duration(days: 1), 'escalate_1d', 'Due tomorrow', true),
+            (const Duration(hours: 3), 'escalate_3h', '3 hours left', true),
+            (const Duration(hours: 1), 'escalate_1h', '1 hour left', true),
+            (const Duration(minutes: 15), 'escalate_15m', '15 min left', true),
+            (Duration.zero, 'due_now', 'Due now', true),
+          ];
+
+          for (final stage in stages) {
+            final rawTime = due.subtract(stage.$1);
+            if (!rawTime.isAfter(now)) continue;
+            final adjusted = _applyQuietHours(
+              rawTime,
+              settings: settings,
+              urgent: stage.$4 || item.priority == ItemPriority.urgent,
+            );
+            if (!adjusted.isAfter(now)) continue;
+            candidates.add(
+              PlannedReminder(
+                id: '${item.id}_${stage.$2}',
+                itemId: item.id,
+                notificationId: _stableId('${item.id}_${stage.$2}'),
+                fireAt: adjusted,
+                kind: stage.$2,
+                title: '${item.title} (${stage.$3})',
+                body: item.notes.isNotEmpty
+                    ? item.notes
+                    : 'Priority: ${item.priority.label}',
+                urgent: stage.$4,
+              ),
+            );
+          }
         }
 
         if (item.startByAt != null && item.startByAt!.isAfter(now)) {
@@ -264,42 +325,53 @@ class NotificationService {
         }
       } else if (item.type == ItemType.schedule ||
           item.type == ItemType.routine) {
-        final nextStart = RepeatEngine.nextOccurrenceAfter(
+        // Pre-schedule up to 7 upcoming occurrences so reminders keep firing
+        // even if the user doesn't open Dotaro for days!
+        final occurrences = RepeatEngine.nextOccurrencesAfter(
           item,
           now,
+          maxCount: item.repeatRule.isRepeating ? 7 : 1,
+          lookaheadDays: 30,
           holidayMode: settings.holidayMode,
           holidayStart: settings.holidayStart,
           holidayEnd: settings.holidayEnd,
         );
-        if (nextStart != null) {
-          final lead = item.type == ItemType.schedule
-              ? Duration(minutes: leadMinutes)
-              : Duration.zero;
-          final raw = nextStart.subtract(lead);
-          final fire = raw.isAfter(now) ? raw : nextStart;
-          if (fire.isAfter(now)) {
+
+        final offsets = item.reminderOffsetsMinutes ??
+            [item.type == ItemType.schedule ? defaultLeadMinutes : 0];
+
+        for (final occStart in occurrences) {
+          final dKey = RepeatEngine.dateKey(occStart);
+          // Skip reminders for occurrences already done or skipped early!
+          if (settledKeys.contains('${item.id}_$dKey')) continue;
+
+          for (final leadMins in offsets) {
+            final raw = occStart.subtract(Duration(minutes: leadMins));
+            final fire = raw.isAfter(now) ? raw : occStart;
+            if (!fire.isAfter(now)) continue;
             final adjusted = _applyQuietHours(
               fire,
               settings: settings,
               urgent: item.priority == ItemPriority.urgent,
             );
+            if (!adjusted.isAfter(now)) continue;
+
+            final remId = '${item.id}_${dKey}_${leadMins}m';
             candidates.add(
               PlannedReminder(
-                id: '${item.id}_next_${RepeatEngine.dateKey(nextStart)}',
+                id: remId,
                 itemId: item.id,
-                notificationId: _stableId(
-                  '${item.id}_next_${RepeatEngine.dateKey(nextStart)}',
-                ),
+                notificationId: _stableId(remId),
                 fireAt: adjusted,
                 kind: item.type == ItemType.schedule ? 'schedule' : 'routine',
                 title: item.type == ItemType.schedule
                     ? 'Up next: ${item.title}'
                     : 'Routine: ${item.title}',
                 body: item.type == ItemType.schedule
-                    ? (leadMinutes > 0
-                        ? 'Starts in $leadMinutes minutes'
+                    ? (leadMins > 0
+                        ? 'Starts in $leadMins minutes'
                         : 'Starting now')
-                    : 'Keep your streak glowing!',
+                    : 'Keep your calm rhythm flowing.',
                 urgent: false,
               ),
             );
@@ -308,43 +380,45 @@ class NotificationService {
       }
     }
 
+    // Pre-schedule 7 days of Morning & Evening Summaries
     final today = RepeatEngine.dateOnly(now);
-    if (settings.morningSummaryEnabled) {
-      var morning = today.add(Duration(minutes: settings.morningSummaryMinutes));
-      if (!morning.isAfter(now)) {
-        morning = morning.add(const Duration(days: 1));
+    for (var dayOffset = 0; dayOffset < 7; dayOffset++) {
+      final d = today.add(Duration(days: dayOffset));
+      if (settings.morningSummaryEnabled) {
+        final morning = d.add(Duration(minutes: settings.morningSummaryMinutes));
+        if (morning.isAfter(now)) {
+          candidates.add(
+            PlannedReminder(
+              id: 'summary_morning_${RepeatEngine.dateKey(d)}',
+              itemId: 'summary',
+              notificationId: 900100 + dayOffset,
+              fireAt: morning,
+              kind: 'summary',
+              title: 'Good morning — Dotaro Today',
+              body: 'Check your timeline, deadlines, and routines for today.',
+              urgent: false,
+            ),
+          );
+        }
       }
-      candidates.add(
-        PlannedReminder(
-          id: 'summary_morning',
-          itemId: 'summary',
-          notificationId: 900001,
-          fireAt: morning,
-          kind: 'summary',
-          title: 'Good morning — Dotaro Today',
-          body: 'Check your timeline, deadlines, and routines for today.',
-          urgent: false,
-        ),
-      );
-    }
 
-    if (settings.eveningSummaryEnabled) {
-      var evening = today.add(Duration(minutes: settings.eveningSummaryMinutes));
-      if (!evening.isAfter(now)) {
-        evening = evening.add(const Duration(days: 1));
+      if (settings.eveningSummaryEnabled) {
+        final evening = d.add(Duration(minutes: settings.eveningSummaryMinutes));
+        if (evening.isAfter(now)) {
+          candidates.add(
+            PlannedReminder(
+              id: 'summary_evening_${RepeatEngine.dateKey(d)}',
+              itemId: 'summary',
+              notificationId: 900200 + dayOffset,
+              fireAt: evening,
+              kind: 'summary',
+              title: 'Evening wrap-up — Dotaro',
+              body: 'Celebrate today’s wins and tuck leftovers into tomorrow.',
+              urgent: false,
+            ),
+          );
+        }
       }
-      candidates.add(
-        PlannedReminder(
-          id: 'summary_evening',
-          itemId: 'summary',
-          notificationId: 900002,
-          fireAt: evening,
-          kind: 'summary',
-          title: 'Evening wrap-up — Dotaro',
-          body: 'Finish remaining routines and preview tomorrow.',
-          urgent: false,
-        ),
-      );
     }
 
     candidates.sort((a, b) => a.fireAt.compareTo(b.fireAt));
@@ -405,7 +479,6 @@ class NotificationService {
         payload: payload,
       );
     } catch (_) {
-      // Fallback cleanly if exact alarm permission wasn't granted on Android 12+
       await _plugin.zonedSchedule(
         id: id,
         title: title,
@@ -421,18 +494,19 @@ class NotificationService {
   Future<List<ReminderRecord>> syncReminders({
     required List<TempoItemModel> items,
     required AppSettings settings,
+    List<CompletionRecord> completions = const [],
   }) async {
     final now = DateTime.now();
     final planned = planUpcomingReminders(
       items: items,
       settings: settings,
+      completions: completions,
       now: now,
     );
     _lastPlanned = planned;
 
     if (!kIsWeb && _initialized) {
       try {
-        // Cancel existing item reminders (preserve focus timer slot if active)
         final pending = await _plugin.pendingNotificationRequests();
         for (final req in pending) {
           if (req.id != focusTimerNotificationId) {
@@ -513,8 +587,6 @@ class NotificationService {
         .toList();
   }
 
-  /// Schedules a wall-clock alert when a Pomodoro sprint ends while backgrounded,
-  /// honoring the user's chosen ceramic Alert Sound.
   Future<void> scheduleFocusTimerAlert({
     required DateTime endsAt,
     required bool isBreak,
@@ -525,8 +597,9 @@ class NotificationService {
     try {
       await _plugin.cancel(id: focusTimerNotificationId);
       const bundledSounds = {'chime', 'marimba', 'bell'};
-      final soundKey =
-          bundledSounds.contains(notificationSound) ? notificationSound : 'default';
+      final soundKey = bundledSounds.contains(notificationSound)
+          ? notificationSound
+          : 'default';
       final androidSound = soundKey == 'default'
           ? null
           : RawResourceAndroidNotificationSound('tempo_$soundKey');
@@ -590,7 +663,11 @@ class NotificationService {
             importance: Importance.high,
             priority: Priority.high,
           ),
-          iOS: DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentSound: true,
+            presentBanner: true,
+          ),
         ),
       );
     } catch (e) {

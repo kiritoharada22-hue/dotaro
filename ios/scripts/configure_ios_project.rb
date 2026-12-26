@@ -37,6 +37,17 @@ if File.exist?(File.expand_path('../Runner/Runner.entitlements', __dir__))
   end
 end
 
+# 2b. Add native Focus Audio Engine & Siri App Intents to Runner target
+%w[DotaroAudioEngine.swift DotaroAppIntents.swift].each do |swift_file|
+  full_path = File.expand_path("../Runner/#{swift_file}", __dir__)
+  next unless File.exist?(full_path)
+
+  ref = runner_group.files.find { |f| f.path == swift_file } || runner_group.new_file(swift_file)
+  unless runner_target.source_build_phase.files_references.include?(ref)
+    runner_target.source_build_phase.add_file_reference(ref)
+  end
+end
+
 # 3. Register shared & WidgetKit Swift sources
 live_group = project.main_group.find_subpath('DotaroLiveActivity', true)
 live_group.set_source_tree('<group>')

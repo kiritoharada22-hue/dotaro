@@ -11,6 +11,8 @@ import 'package:tempo/domain/repeat_engine.dart';
 import 'package:tempo/domain/streak_engine.dart';
 import 'package:tempo/services/ambient_sound_service.dart';
 import 'package:tempo/services/backup_service.dart';
+import 'package:tempo/services/ics_service.dart';
+import 'package:tempo/services/media_link_parser.dart';
 import 'package:tempo/services/notification_service.dart';
 import 'package:tempo/services/v3_device_services.dart';
 import 'package:tempo/services/widget_sync_service.dart';
@@ -823,6 +825,305 @@ void main() {
 
       final pubspec = File('pubspec.yaml').readAsStringSync();
       expect(pubspec, isNot(contains('clay_surface.frag')));
+    });
+  });
+
+  group('Dotaro v2.0 Master Upgrade — Engines, Flow, Audio & Native Bundles', () {
+    test('RepeatEngine v2 supports yearly, nthWeekday, count cap, single-day skip & overnight', () {
+      final anchor = DateTime(2026, 1, 5, 23, 0); // 1st Monday of Jan 2026
+      final nthItem = TempoItemModel(
+        id: 'nth-1',
+        type: ItemType.schedule,
+        title: 'Monthly Planning',
+        startAt: anchor,
+        endAt: DateTime(2026, 1, 6, 1, 0), // 2h overnight!
+        repeatRule: const RepeatRule(
+          frequency: RepeatFrequency.nthWeekday,
+          nthWeek: 1,
+          weekdays: [DateTime.monday],
+          exceptionDates: ['2026-02-02'],
+        ),
+        updatedAt: anchor,
+      );
+
+      // Jan 5 (1st Mon) occurs, Feb 2 (1st Mon) skipped via exceptionDates, Mar 2 occurs!
+      expect(RepeatEngine.occursOn(nthItem, DateTime(2026, 1, 5)), isTrue);
+      expect(RepeatEngine.occursOn(nthItem, DateTime(2026, 2, 2)), isFalse);
+      expect(RepeatEngine.occursOn(nthItem, DateTime(2026, 3, 2)), isTrue);
+
+      // Overnight 2h duration preserved on projected occurrence
+      final occ = RepeatEngine.occurrenceForDay(nthItem, DateTime(2026, 3, 2));
+      expect(occ.end.difference(occ.start).inMinutes, 120);
+
+      // Count cap stops after exactly 3 daily occurrences
+      final capped = TempoItemModel(
+        id: 'cap-1',
+        type: ItemType.schedule,
+        title: '3-Day Sprint',
+        startAt: DateTime(2026, 5, 1, 9, 0),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily, count: 3),
+        updatedAt: anchor,
+      );
+      expect(RepeatEngine.occursOn(capped, DateTime(2026, 5, 3)), isTrue);
+      expect(RepeatEngine.occursOn(capped, DateTime(2026, 5, 4)), isFalse);
+
+      // Recurring monthly deadline advances cleanly
+      final rent = TempoItemModel(
+        id: 'rent-1',
+        type: ItemType.deadline,
+        title: 'Pay Studio Rent',
+        dueAt: DateTime(2026, 1, 31, 18, 0),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.monthly),
+        updatedAt: anchor,
+      );
+      final nextDue = RepeatEngine.nextDueAfterCompletion(rent, rent.dueAt!);
+      expect(nextDue, DateTime(2026, 2, 28, 18, 0));
+    });
+
+    test('NotificationService v2 pre-schedules 7 days, suppresses done today, supports same-day & muted', () {
+      final now = DateTime(2026, 6, 1, 8, 0);
+      final dailyRoutine = TempoItemModel(
+        id: 'rt-daily',
+        type: ItemType.routine,
+        title: 'Stretch',
+        startAt: DateTime(2026, 6, 1, 10, 0),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: now,
+      );
+      final mutedSchedule = TempoItemModel(
+        id: 'muted-1',
+        type: ItemType.schedule,
+        title: 'Silent Block',
+        startAt: DateTime(2026, 6, 1, 11, 0),
+        reminderOffsetsMinutes: const [],
+        updatedAt: now,
+      );
+      final sameDayDeadline = TempoItemModel(
+        id: 'dl-soon',
+        type: ItemType.deadline,
+        title: 'Submit Slides',
+        dueAt: DateTime(2026, 6, 1, 10, 30), // 2.5h from now!
+        updatedAt: now,
+      );
+
+      // Mark today's routine ALREADY done early at 07:45 -> today's 10:00 reminder suppressed!
+      final comps = [
+        CompletionRecord(
+          id: 'rt-daily_2026-06-01',
+          itemId: 'rt-daily',
+          dateKey: '2026-06-01',
+          state: CompletionState.done,
+          completedAt: DateTime(2026, 6, 1, 7, 45),
+          updatedAt: now,
+        ),
+      ];
+
+      final planned = NotificationService.planUpcomingReminders(
+        items: [dailyRoutine, mutedSchedule, sameDayDeadline],
+        completions: comps,
+        settings: const AppSettings(
+          morningSummaryEnabled: false,
+          eveningSummaryEnabled: false,
+          quietHoursEnabled: false,
+        ),
+        now: now,
+      );
+
+      // Muted item must produce 0 notifications
+      expect(planned.where((p) => p.itemId == 'muted-1'), isEmpty);
+      // Today's routine (2026-06-01) suppressed, next 6 days pre-scheduled!
+      final rtNotifs = planned.where((p) => p.itemId == 'rt-daily').toList();
+      expect(rtNotifs.length, 6);
+      expect(rtNotifs.first.fireAt.day, 2);
+      // Same-day deadline gets 1h, 15m, and At due time alerts!
+      final dlNotifs = planned.where((p) => p.itemId == 'dl-soon').toList();
+      expect(dlNotifs.length, 3);
+    });
+
+    test('StreakEngine v2 fixes weekday heatmap denominator, weekly quota & Peak Rhythm', () {
+      final sat = DateTime(2026, 6, 6); // Saturday
+      final weekdayRoutine = TempoItemModel(
+        id: 'wd-r',
+        type: ItemType.routine,
+        title: 'Weekday Reading',
+        startAt: DateTime(2026, 6, 1, 8, 30),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.weekdays),
+        updatedAt: sat,
+      );
+      final flexRoutine = TempoItemModel(
+        id: 'flex-r',
+        type: ItemType.routine,
+        title: 'Gym 3x/wk',
+        startAt: DateTime(2026, 6, 1, 9, 0),
+        repeatRule: const RepeatRule(
+          frequency: RepeatFrequency.timesPerWeek,
+          timesPerWeek: 3,
+        ),
+        updatedAt: sat,
+      );
+      final comps = [
+        CompletionRecord(
+          id: 'c1',
+          itemId: 'flex-r',
+          dateKey: '2026-06-01',
+          state: CompletionState.done,
+          completedAt: DateTime(2026, 6, 1, 9, 15),
+          updatedAt: sat,
+        ),
+        CompletionRecord(
+          id: 'c2',
+          itemId: 'flex-r',
+          dateKey: '2026-06-03',
+          state: CompletionState.done,
+          completedAt: DateTime(2026, 6, 3, 9, 10),
+          updatedAt: sat,
+        ),
+        CompletionRecord(
+          id: 'c3',
+          itemId: 'flex-r',
+          dateKey: '2026-06-06',
+          state: CompletionState.done,
+          completedAt: DateTime(2026, 6, 6, 9, 20),
+          updatedAt: sat,
+        ),
+      ];
+
+      final heatmap = StreakEngine.buildHeatmap(
+        routines: [weekdayRoutine, flexRoutine],
+        completions: comps,
+        today: sat,
+      );
+      // On Saturday, ONLY flexRoutine is scheduled -> 1/1 = full level 4!
+      expect(heatmap.last.totalCount, 1);
+      expect(heatmap.last.level, 4);
+
+      final flexStats = StreakEngine.computeRoutineStreak(
+        routine: flexRoutine,
+        completions: comps,
+        today: sat,
+      );
+      expect(flexStats.weeklyDoneCount, 3);
+      expect(flexStats.currentStreak, 1);
+      expect(flexStats.mastery60Reps, 3);
+
+      final peak = StreakEngine.computePeakRhythm(
+        routines: [weekdayRoutine, flexRoutine],
+        completions: comps,
+      );
+      expect(peak, isNotNull);
+      expect(peak!.bestWindowLabel, contains('mornings'));
+    });
+
+    test('QuickAddParser v2, IcsService & MediaLinkParser parse accurately', () {
+      final now = DateTime(2026, 6, 1, 10, 0);
+      final qa = QuickAddParser.parse(
+        'Studio sprint in 45m for 90m #study remind 30m before',
+        now: now,
+      );
+      expect(qa.tag, 'study');
+      expect(qa.reminderOffsetsMinutes, [30]);
+      expect(qa.startAt, DateTime(2026, 6, 1, 10, 45));
+      expect(qa.endAt, DateTime(2026, 6, 1, 12, 15));
+
+      final icsItem = TempoItemModel(
+        id: 'ics-1',
+        type: ItemType.schedule,
+        title: 'Clay Workshop',
+        startAt: DateTime(2026, 6, 2, 14, 0),
+        endAt: DateTime(2026, 6, 2, 15, 30),
+        repeatRule: const RepeatRule(
+          frequency: RepeatFrequency.weekly,
+          weekdays: [DateTime.tuesday],
+        ),
+        tag: 'study',
+        updatedAt: now,
+      );
+      final icsText = IcsService.exportToIcs([icsItem]);
+      expect(icsText, contains('BEGIN:VCALENDAR'));
+      expect(icsText, contains('RRULE:FREQ=WEEKLY;BYDAY=TU'));
+      final imported = IcsService.importFromIcs(icsText);
+      expect(imported.length, 1);
+      expect(imported.first.title, 'Clay Workshop');
+      expect(imported.first.repeatRule.frequency, RepeatFrequency.weekly);
+
+      final yt = MediaLinkParser.parse('https://youtu.be/jfKfPfyJRdk');
+      expect(yt.platform, FocusMediaPlatform.youtube);
+      expect(yt.embedUrl, contains('youtube-nocookie.com/embed/jfKfPfyJRdk'));
+
+      final sp = MediaLinkParser.parse(
+        'https://open.spotify.com/playlist/37i9dQZF1DX8NTLI2TtZa6',
+      );
+      expect(sp.platform, FocusMediaPlatform.spotify);
+      expect(sp.embedUrl, contains('open.spotify.com/embed/playlist/'));
+
+      final mp3 = MediaLinkParser.parse('https://ice1.somafm.com/groovesalad-128-mp3');
+      expect(mp3.isDirectAudio, isTrue);
+    });
+
+    test('Zero-migration Drift round-trip & Quantity Routine auto-complete work cleanly', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final today = DateTime(2026, 12, 1, 9, 0);
+      final water = TempoItemModel(
+        id: 'qty-water',
+        type: ItemType.routine,
+        title: 'Hydrate',
+        startAt: today,
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        tag: 'health',
+        targetCount: 3,
+        bufferMinutes: 0,
+        reminderOffsetsMinutes: const [15, 0],
+        updatedAt: today,
+      );
+      await ctrl.saveItem(water);
+      final fetched =
+          (await db.getAllItems()).firstWhere((i) => i.id == 'qty-water');
+      expect(fetched.tag, 'health');
+      expect(fetched.targetCount, 3);
+      expect(fetched.reminderOffsetsMinutes, [15, 0]);
+
+      // Stepping 3/3 auto-completes the routine!
+      await ctrl.stepRoutineProgress(fetched, 1, day: today);
+      await ctrl.stepRoutineProgress(fetched, 1, day: today);
+      expect(ctrl.routineProgressFor('qty-water', today), 2);
+      expect(ctrl.completionStateFor('qty-water', today), isNull);
+
+      await ctrl.stepRoutineProgress(fetched, 1, day: today);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(ctrl.routineProgressFor('qty-water', today), 3);
+      expect(ctrl.completionStateFor('qty-water', today), CompletionState.done);
+
+      // Custom dial & Flowtime sanity
+      ctrl.setCustomFocusMinutes(40);
+      expect(ctrl.focusTotalSeconds, 40 * 60);
+      ctrl.selectFocusPreset(2); // Flow
+      expect(ctrl.focusIsFlowtime, isTrue);
+    });
+
+    test('Dotaro v2.0 native iOS & Android audio, interactive widget & Siri files exist', () {
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('UIBackgroundModes'));
+      expect(plist, contains('<string>audio</string>'));
+
+      expect(File('ios/Runner/DotaroAudioEngine.swift').existsSync(), isTrue);
+      expect(File('ios/Runner/DotaroAppIntents.swift').existsSync(), isTrue);
+      expect(
+        File('android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt')
+            .existsSync(),
+        isTrue,
+      );
+      expect(
+        File('ios/DotaroLiveActivity/DotaroHomeAndLockWidgets.swift')
+            .readAsStringSync(),
+        contains('ToggleRoutineIntent'),
+      );
     });
   });
 }

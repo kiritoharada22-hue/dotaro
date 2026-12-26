@@ -24,6 +24,7 @@ class StreakStats {
     required this.totalDone,
     required this.totalSkipped,
     required this.completionRate30d,
+    this.weeklyDoneCount = 0,
   });
 
   final int currentStreak;
@@ -31,13 +32,32 @@ class StreakStats {
   final int totalDone;
   final int totalSkipped;
   final double completionRate30d;
+  final int weeklyDoneCount;
+
+  /// Science-backed 60-repetition habit mastery progress (0.0 .. 1.0, guilt-free).
+  double get mastery60Progress => (totalDone / 60.0).clamp(0.0, 1.0);
+  int get mastery60Reps => totalDone.clamp(0, 60);
+}
+
+class PeakRhythmInsight {
+  const PeakRhythmInsight({
+    required this.summary,
+    required this.bestWeekdayLabel,
+    required this.bestWindowLabel,
+    required this.totalLogged,
+  });
+
+  final String summary;
+  final String bestWeekdayLabel;
+  final String bestWindowLabel;
+  final int totalLogged;
 }
 
 class StreakEngine {
   const StreakEngine._();
 
-  /// Computes streak for a routine. Skipped days and Holiday Mode days
-  /// preserve the streak without incrementing or breaking it.
+  /// Computes streak, 30-day rate, weekly quota count, and 60-rep mastery for a routine.
+  /// Skipped days and Holiday Mode days preserve the streak without penalty.
   static StreakStats computeRoutineStreak({
     required TempoItemModel routine,
     required List<CompletionRecord> completions,
@@ -50,20 +70,61 @@ class StreakEngine {
     var totalDone = 0;
     var totalSkipped = 0;
 
+    final todayOnly = RepeatEngine.dateOnly(today);
+    final weekStart =
+        todayOnly.subtract(Duration(days: todayOnly.weekday - DateTime.monday));
+    var weeklyDoneCount = 0;
+
     for (final c in completions) {
       if (c.itemId != routine.id || c.state == CompletionState.removed) continue;
       byDate[c.dateKey] = c.state;
       if (c.state == CompletionState.done) {
         totalDone++;
+        final cDay = RepeatEngine.parseDateKey(c.dateKey);
+        if (!cDay.isBefore(weekStart) && !cDay.isAfter(todayOnly)) {
+          weeklyDoneCount++;
+        }
       } else if (c.state == CompletionState.skipped) {
         totalSkipped++;
       }
     }
 
-    final todayOnly = RepeatEngine.dateOnly(today);
     final anchor = routine.startAt != null
         ? RepeatEngine.dateOnly(routine.startAt!)
         : todayOnly.subtract(const Duration(days: 60));
+
+    // Flexible X times/week streak counts consecutive weeks meeting quota!
+    if (routine.repeatRule.frequency == RepeatFrequency.timesPerWeek) {
+      final quota = (routine.repeatRule.timesPerWeek ?? 3).clamp(1, 7);
+      var currentWeekStreak = 0;
+      for (var w = 0; w < 52; w++) {
+        final wStart = weekStart.subtract(Duration(days: w * 7));
+        if (wStart.add(const Duration(days: 6)).isBefore(anchor)) break;
+        var hits = 0;
+        for (var d = 0; d < 7; d++) {
+          final key = RepeatEngine.dateKey(wStart.add(Duration(days: d)));
+          if (byDate[key] == CompletionState.done ||
+              byDate[key] == CompletionState.skipped) {
+            hits++;
+          }
+        }
+        if (hits >= quota) {
+          currentWeekStreak++;
+        } else {
+          if (w == 0) continue; // Current week still in progress
+          break;
+        }
+      }
+      final rate = (weeklyDoneCount / quota).clamp(0.0, 1.0);
+      return StreakStats(
+        currentStreak: currentWeekStreak,
+        longestStreak: currentWeekStreak,
+        totalDone: totalDone,
+        totalSkipped: totalSkipped,
+        completionRate30d: rate,
+        weeklyDoneCount: weeklyDoneCount,
+      );
+    }
 
     // Current streak walking backwards from today.
     var currentStreak = 0;
@@ -87,10 +148,8 @@ class StreakEngine {
       if (state == CompletionState.done) {
         currentStreak++;
       } else if (state == CompletionState.skipped) {
-        // Preserve streak without breaking or incrementing.
         continue;
       } else {
-        // If today isn't completed yet, don't break streak before checking yesterday.
         if (offset == 0) continue;
         break;
       }
@@ -99,9 +158,10 @@ class StreakEngine {
     // Longest streak walking forward from earliest date to today.
     var longest = 0;
     var running = 0;
-    final startScan = anchor.isBefore(todayOnly.subtract(const Duration(days: 365)))
-        ? todayOnly.subtract(const Duration(days: 365))
-        : anchor;
+    final startScan =
+        anchor.isBefore(todayOnly.subtract(const Duration(days: 365)))
+            ? todayOnly.subtract(const Duration(days: 365))
+            : anchor;
 
     for (var d = startScan;
         !d.isAfter(todayOnly);
@@ -154,10 +214,12 @@ class StreakEngine {
       totalDone: totalDone,
       totalSkipped: totalSkipped,
       completionRate30d: rate,
+      weeklyDoneCount: weeklyDoneCount,
     );
   }
 
-  /// Generates an 84-day (12-week) heatmap across all active routines (or one routine).
+  /// Generates an 84-day (12-week) heatmap using the true per-day scheduled
+  /// routine count as denominator (fixes weekend false-50% bug!).
   static List<HeatmapCell> buildHeatmap({
     required List<TempoItemModel> routines,
     required List<CompletionRecord> completions,
@@ -165,34 +227,45 @@ class StreakEngine {
     int days = 84,
   }) {
     final routineIds = routines.map((r) => r.id).toSet();
-    final doneByDate = <String, int>{};
-    final skippedByDate = <String, int>{};
+    final doneByDate = <String, Set<String>>{};
+    final skippedByDate = <String, Set<String>>{};
 
     for (final c in completions) {
       if (!routineIds.contains(c.itemId) || c.state == CompletionState.removed) {
         continue;
       }
       if (c.state == CompletionState.done) {
-        doneByDate[c.dateKey] = (doneByDate[c.dateKey] ?? 0) + 1;
+        (doneByDate[c.dateKey] ??= <String>{}).add(c.itemId);
       } else if (c.state == CompletionState.skipped) {
-        skippedByDate[c.dateKey] = (skippedByDate[c.dateKey] ?? 0) + 1;
+        (skippedByDate[c.dateKey] ??= <String>{}).add(c.itemId);
       }
     }
 
     final todayOnly = RepeatEngine.dateOnly(today);
-    final total = routines.isEmpty ? 1 : routines.length;
     final cells = <HeatmapCell>[];
 
     for (var i = days - 1; i >= 0; i--) {
       final d = todayOnly.subtract(Duration(days: i));
       final key = RepeatEngine.dateKey(d);
-      final done = doneByDate[key] ?? 0;
-      final skipped = skippedByDate[key] ?? 0;
+      final doneSet = doneByDate[key] ?? const <String>{};
+      final skippedSet = skippedByDate[key] ?? const <String>{};
+
+      // Count routines actually scheduled on day `d` (falling back to done count if early)
+      var scheduledCount = 0;
+      for (final r in routines) {
+        if (RepeatEngine.occursOn(r, d) || doneSet.contains(r.id)) {
+          scheduledCount++;
+        }
+      }
+      final denom = scheduledCount > 0 ? scheduledCount : 1;
+      final done = doneSet.length;
+      final skipped = skippedSet.length;
+
       int level = 0;
       if (done == 0 && skipped > 0) {
         level = 1;
       } else if (done > 0) {
-        final ratio = done / total;
+        final ratio = done / denom;
         if (ratio >= 0.99) {
           level = 4;
         } else if (ratio >= 0.6) {
@@ -207,10 +280,73 @@ class StreakEngine {
           dateKey: key,
           level: level,
           doneCount: done,
-          totalCount: routines.length,
+          totalCount: scheduledCount,
         ),
       );
     }
     return cells;
+  }
+
+  /// Analyzes completion timestamps to surface the user's natural Peak Rhythm
+  /// ("You're most consistent on Tue around 08:00–11:00").
+  static PeakRhythmInsight? computePeakRhythm({
+    required List<TempoItemModel> routines,
+    required List<CompletionRecord> completions,
+  }) {
+    final routineIds = routines.map((r) => r.id).toSet();
+    final hits = completions
+        .where(
+          (c) =>
+              c.state == CompletionState.done && routineIds.contains(c.itemId),
+        )
+        .toList();
+    if (hits.length < 3) return null;
+
+    final weekdayCounts = <int, int>{};
+    final bucketCounts = <int, int>{}; // 0=Morning, 1=Midday, 2=Afternoon, 3=Evening
+    for (final h in hits) {
+      final day = RepeatEngine.parseDateKey(h.dateKey);
+      weekdayCounts[day.weekday] = (weekdayCounts[day.weekday] ?? 0) + 1;
+      final hr = h.completedAt.hour;
+      final bucket = hr < 11
+          ? 0
+          : (hr < 15 ? 1 : (hr < 19 ? 2 : 3));
+      bucketCounts[bucket] = (bucketCounts[bucket] ?? 0) + 1;
+    }
+
+    const wdNames = {
+      1: 'Mondays',
+      2: 'Tuesdays',
+      3: 'Wednesdays',
+      4: 'Thursdays',
+      5: 'Fridays',
+      6: 'Saturdays',
+      7: 'Sundays',
+    };
+    const bucketNames = {
+      0: 'mornings (06:00–11:00)',
+      1: 'midday (11:00–15:00)',
+      2: 'afternoons (15:00–19:00)',
+      3: 'evenings (19:00–23:00)',
+    };
+
+    final bestWd = (weekdayCounts.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value)))
+        .first
+        .key;
+    final bestBucket = (bucketCounts.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value)))
+        .first
+        .key;
+
+    final wdLabel = wdNames[bestWd] ?? 'weekdays';
+    final winLabel = bucketNames[bestBucket] ?? 'mornings';
+
+    return PeakRhythmInsight(
+      summary: 'Your steadiest rhythm shines on $wdLabel during $winLabel.',
+      bestWeekdayLabel: wdLabel,
+      bestWindowLabel: winLabel,
+      totalLogged: hits.length,
+    );
   }
 }

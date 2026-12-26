@@ -58,9 +58,25 @@ _AudioContext? _ctx;
 _GainNode? _masterGain;
 final List<void Function()> _stopCallbacks = [];
 String? _activeMode;
+double _volume = 0.55;
 
-void startAmbient(String mode) {
-  if (_activeMode == mode && _stopCallbacks.isNotEmpty) return;
+double _gainForVolume(double v) => (v.clamp(0.0, 1.0) * 0.16);
+
+void setAmbientVolume(double volume) {
+  _volume = volume.clamp(0.0, 1.0);
+  try {
+    if (_masterGain != null) {
+      _masterGain!.gain.value = _gainForVolume(_volume);
+    }
+  } catch (_) {}
+}
+
+void startAmbient(String mode, {double volume = 0.55}) {
+  _volume = volume.clamp(0.0, 1.0);
+  if (_activeMode == mode && _stopCallbacks.isNotEmpty) {
+    setAmbientVolume(_volume);
+    return;
+  }
   stopAmbient();
   try {
     _ctx ??= _AudioContext();
@@ -70,7 +86,7 @@ void startAmbient(String mode) {
     }
 
     final master = ctx.createGain();
-    master.gain.value = 0.08;
+    master.gain.value = _gainForVolume(_volume);
     master.connect(ctx.destination);
     _masterGain = master;
     _activeMode = mode;
@@ -88,7 +104,6 @@ void startAmbient(String mode) {
           lastOut = (lastOut + 0.02 * white) / 1.02;
           data[i] = (lastOut * 3.2).clamp(-1.0, 1.0);
         } else {
-          // Soft pink-ish rain texture
           lastOut = 0.85 * lastOut + 0.15 * white;
           data[i] = (lastOut * 1.4).clamp(-1.0, 1.0);
         }
@@ -113,7 +128,6 @@ void startAmbient(String mode) {
         } catch (_) {}
       });
     } else if (mode == 'drone') {
-      // Warm ceramic studio harmonic triad (A2 + E3 + A3)
       const freqs = [110.0, 164.81, 220.0];
       const gains = [0.45, 0.30, 0.20];
       for (var i = 0; i < freqs.length; i++) {

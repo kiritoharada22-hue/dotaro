@@ -15,6 +15,7 @@ import '../services/ambient_sound_service.dart';
 import '../services/backup_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/google_calendar_service.dart';
+import '../services/ics_service.dart';
 import '../services/live_activity_service.dart';
 import '../services/notification_service.dart';
 import '../services/sound_haptics.dart';
@@ -82,6 +83,43 @@ class TempoController extends ChangeNotifier {
   int get lifetimeFocusMinutes =>
       _focusSessions.fold<int>(0, (sum, s) => sum + s.durationMinutes);
 
+  int get firedVesselsCount =>
+      _focusSessions.where((s) => s.completed).length;
+
+  PeakRhythmInsight? get peakRhythm {
+    final routines = _items
+        .where((i) => !i.isDeleted && i.type == ItemType.routine)
+        .toList();
+    return StreakEngine.computePeakRhythm(
+      routines: routines,
+      completions: _completions,
+    );
+  }
+
+  /// Total scheduled minutes on [day] (excluding all-day banners) for the
+  /// Daily Calm Capacity Bar.
+  int scheduledMinutesForDay(DateTime day) {
+    final occs = RepeatEngine.schedulesForDay(
+      _items,
+      day,
+      holidayMode: settings.holidayMode,
+      holidayStart: settings.holidayStart,
+      holidayEnd: settings.holidayEnd,
+    );
+    var total = 0;
+    for (final occ in occs) {
+      if (occ.item.isAllDay) continue;
+      total += occ.end.difference(occ.start).inMinutes.clamp(15, 720);
+      total += occ.item.bufferMinutes;
+    }
+    return total;
+  }
+
+  int routineProgressFor(String itemId, DateTime day) {
+    final key = '${itemId}_${RepeatEngine.dateKey(day)}';
+    return settings.routineProgressCounts[key] ?? 0;
+  }
+
   List<CompletionRecord> _completions = const [];
   List<CompletionRecord> get completions => _completions;
 
@@ -120,36 +158,45 @@ class TempoController extends ChangeNotifier {
     return id;
   }
 
-  // ---- Persistent Wall-Clock Pomodoro Engine (survives tab switches & backgrounding!) ----
+  // ---- Persistent Wall-Clock Pomodoro & Flowtime Engine (survives tab switches & backgrounding!) ----
   Timer? _focusTicker;
   int _focusPresetIndex = 0;
   int _focusTotalSeconds = 25 * 60;
   int _focusPausedRemaining = 25 * 60;
   DateTime? _focusEndsAt;
   bool _focusIsBreak = false;
+  bool _focusIsFlowtime = false;
+  DateTime? _focusFlowStartedAt;
+  int _focusFlowPausedElapsed = 0;
+  bool _firedHalfPulse = false;
+  bool _firedFiveMinPulse = false;
   String? _focusItemId;
   String? _pinnedIslandItemId;
   String? _lastFocusNotice;
 
   static const focusPresets = [
-    (label: '25m', mins: 25, isBreak: false),
-    (label: '50m', mins: 50, isBreak: false),
-    (label: '5m', mins: 5, isBreak: true),
-    (label: '15m', mins: 15, isBreak: true),
+    (label: '25m', mins: 25, isBreak: false, isFlowtime: false),
+    (label: '50m', mins: 50, isBreak: false, isFlowtime: false),
+    (label: 'Flow', mins: 0, isBreak: false, isFlowtime: true),
+    (label: 'Break', mins: 5, isBreak: true, isFlowtime: false),
   ];
 
   int get focusPresetIndex => _focusPresetIndex;
   int get focusTotalSeconds => _focusTotalSeconds;
-  bool get focusRunning => _focusEndsAt != null;
+  bool get focusRunning =>
+      _focusIsFlowtime ? _focusFlowStartedAt != null : _focusEndsAt != null;
   bool get focusIsBreak => _focusIsBreak;
+  bool get focusIsFlowtime => _focusIsFlowtime;
   String? get focusItemId => _focusItemId;
   String? get pinnedIslandItemId => _pinnedIslandItemId;
   TempoItemModel? get focusLinkedItem => _focusItemId == null
       ? null
       : _items.where((i) => i.id == _focusItemId && !i.isDeleted).firstOrNull;
-  bool get focusHasActiveSession =>
-      _focusEndsAt != null ||
-      (_focusPausedRemaining > 0 && _focusPausedRemaining < _focusTotalSeconds);
+  bool get focusHasActiveSession => _focusIsFlowtime
+      ? (_focusFlowStartedAt != null || _focusFlowPausedElapsed > 0)
+      : (_focusEndsAt != null ||
+          (_focusPausedRemaining > 0 &&
+              _focusPausedRemaining < _focusTotalSeconds));
 
   String? consumeFocusNotice() {
     final msg = _lastFocusNotice;
@@ -158,24 +205,86 @@ class TempoController extends ChangeNotifier {
   }
 
   int get focusRemainingSeconds {
+    if (_focusIsFlowtime) return focusElapsedSeconds;
     if (_focusEndsAt == null) return _focusPausedRemaining;
     final rem = _focusEndsAt!.difference(DateTime.now()).inSeconds;
     return rem.clamp(0, _focusTotalSeconds);
   }
 
+  int get focusElapsedSeconds {
+    if (_focusIsFlowtime) {
+      if (_focusFlowStartedAt == null) return _focusFlowPausedElapsed;
+      return (_focusFlowPausedElapsed +
+              DateTime.now().difference(_focusFlowStartedAt!).inSeconds)
+          .clamp(0, 86400);
+    }
+    return (_focusTotalSeconds - focusRemainingSeconds)
+        .clamp(0, _focusTotalSeconds);
+  }
+
+  /// Flowtime Science: earn 1 minute of calm recharge for every 5 minutes of flow.
+  int get flowEarnedBreakMinutes =>
+      (focusElapsedSeconds / 300).round().clamp(1, 30);
+
   void selectFocusPreset(int idx) {
     _focusTicker?.cancel();
     _focusEndsAt = null;
+    _focusFlowStartedAt = null;
+    _focusFlowPausedElapsed = 0;
+    _firedHalfPulse = false;
+    _firedFiveMinPulse = false;
     AmbientSoundService.stop();
     LiveActivityService.endAll();
     notifications.cancelFocusTimerAlert();
     final p = focusPresets[idx.clamp(0, focusPresets.length - 1)];
     _focusPresetIndex = idx.clamp(0, focusPresets.length - 1);
     _focusIsBreak = p.isBreak;
-    _focusTotalSeconds = p.mins * 60;
+    _focusIsFlowtime = p.isFlowtime;
+    _focusTotalSeconds = (p.mins > 0 ? p.mins : 25) * 60;
     _focusPausedRemaining = _focusTotalSeconds;
     _persistFocusState();
     notifyListeners();
+  }
+
+  /// Sets a custom sculpted clay dial duration (`5..90` minutes) when paused.
+  void setCustomFocusMinutes(int minutes) {
+    if (focusRunning) return;
+    final clamped = minutes.clamp(5, 90);
+    _focusIsFlowtime = false;
+    _focusIsBreak = false;
+    _focusPresetIndex = clamped >= 45 ? 1 : 0;
+    _focusTotalSeconds = clamped * 60;
+    _focusPausedRemaining = _focusTotalSeconds;
+    _firedHalfPulse = false;
+    _firedFiveMinPulse = false;
+    _persistFocusState();
+    notifyListeners();
+  }
+
+  /// Ends a Flowtime sprint, logs the elapsed minutes, and immediately launches
+  /// the earned break!
+  Future<void> startEarnedFlowBreak() async {
+    final earned = flowEarnedBreakMinutes;
+    final elapsedMins = (focusElapsedSeconds / 60).round();
+    _focusTicker?.cancel();
+    _focusFlowStartedAt = null;
+    _focusFlowPausedElapsed = 0;
+    AmbientSoundService.stop();
+    if (elapsedMins >= 1) {
+      await logFocusSession(
+        itemId: focusLinkedItem?.id,
+        durationMinutes: elapsedMins.clamp(1, 360),
+        completed: true,
+      );
+    }
+    _focusPresetIndex = 3;
+    _focusIsBreak = true;
+    _focusIsFlowtime = false;
+    _focusTotalSeconds = earned * 60;
+    _focusPausedRemaining = _focusTotalSeconds;
+    _lastFocusNotice =
+        'Logged ${elapsedMins}m Flowtime · starting earned ${earned}m recharge.';
+    toggleFocusStartPause();
   }
 
   Future<bool> pinItemToDynamicIsland(TempoItemModel item) async {
@@ -194,9 +303,35 @@ class TempoController extends ChangeNotifier {
     await LiveActivityService.endAll();
   }
 
-  Future<void> setFocusSoundscape(FocusSoundscape mode) async {
+  Future<void> setFocusSoundscape(FocusSoundscape mode,
+      {bool previewNow = false}) async {
     await updateSettings(settings.copyWith(focusSoundscape: mode.key));
-    AmbientSoundService.setSoundscape(mode, playing: focusRunning);
+    AmbientSoundService.setSoundscape(
+      mode,
+      playing: focusRunning || previewNow,
+      volume: settings.ambientVolume,
+    );
+  }
+
+  Future<void> setAmbientVolume(double volume) async {
+    final v = volume.clamp(0.0, 1.0);
+    AmbientSoundService.setVolume(v);
+    await updateSettings(settings.copyWith(ambientVolume: v));
+  }
+
+  Future<void> selectRadioStation(String stationId) async {
+    await updateSettings(settings.copyWith(selectedRadioStationId: stationId));
+  }
+
+  Future<void> addFocusMediaLink(FocusMediaLink link) async {
+    final next = [link, ...settings.savedFocusLinks];
+    await updateSettings(settings.copyWith(savedFocusLinks: next));
+  }
+
+  Future<void> removeFocusMediaLink(String linkId) async {
+    final next =
+        settings.savedFocusLinks.where((l) => l.id != linkId).toList();
+    await updateSettings(settings.copyWith(savedFocusLinks: next));
   }
 
   void dismissFocusTimer() {
@@ -221,7 +356,32 @@ class TempoController extends ChangeNotifier {
   void _ensureFocusTickerRunning() {
     _focusTicker?.cancel();
     _focusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_focusIsFlowtime) {
+        if (_focusFlowStartedAt == null) return;
+        final elapsed = focusElapsedSeconds;
+        // Subtle 25m flow rhythm pulse if haptic pulses are enabled
+        if (settings.hapticPulseEnabled && elapsed > 0 && elapsed % 1500 == 0) {
+          SoundHaptics.tap();
+        }
+        notifyListeners();
+        return;
+      }
       if (_focusEndsAt == null) return;
+      final rem = focusRemainingSeconds;
+      if (settings.hapticPulseEnabled && !_focusIsBreak) {
+        final half = _focusTotalSeconds ~/ 2;
+        if (!_firedHalfPulse && half >= 120 && rem <= half && rem > half - 2) {
+          _firedHalfPulse = true;
+          SoundHaptics.tap();
+        }
+        if (!_firedFiveMinPulse &&
+            _focusTotalSeconds >= 600 &&
+            rem <= 300 &&
+            rem > 298) {
+          _firedFiveMinPulse = true;
+          SoundHaptics.tap();
+        }
+      }
       if (!DateTime.now().isBefore(_focusEndsAt!)) {
         completeFocusNow();
       } else {
@@ -245,6 +405,9 @@ class TempoController extends ChangeNotifier {
           'pausedRemaining': _focusPausedRemaining,
           'endsAt': _focusEndsAt?.toIso8601String(),
           'isBreak': _focusIsBreak,
+          'isFlowtime': _focusIsFlowtime,
+          'flowStartedAt': _focusFlowStartedAt?.toIso8601String(),
+          'flowPausedElapsed': _focusFlowPausedElapsed,
           'itemId': _focusItemId,
         }),
       );
@@ -256,15 +419,28 @@ class TempoController extends ChangeNotifier {
     if (raw == null || raw.isEmpty) return;
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
-      _focusPresetIndex =
-          ((map['presetIndex'] as num?)?.toInt() ?? 0).clamp(0, focusPresets.length - 1);
+      _focusPresetIndex = ((map['presetIndex'] as num?)?.toInt() ?? 0)
+          .clamp(0, focusPresets.length - 1);
       _focusTotalSeconds =
           ((map['totalSeconds'] as num?)?.toInt() ?? 25 * 60).clamp(60, 7200);
       _focusPausedRemaining =
           ((map['pausedRemaining'] as num?)?.toInt() ?? _focusTotalSeconds)
               .clamp(0, _focusTotalSeconds);
       _focusIsBreak = map['isBreak'] as bool? ?? false;
+      _focusIsFlowtime = map['isFlowtime'] as bool? ?? false;
+      _focusFlowPausedElapsed =
+          ((map['flowPausedElapsed'] as num?)?.toInt() ?? 0).clamp(0, 86400);
       _focusItemId = map['itemId'] as String?;
+      if (_focusIsFlowtime) {
+        final flowStartStr = map['flowStartedAt'] as String?;
+        final parsedStart =
+            flowStartStr != null ? DateTime.tryParse(flowStartStr) : null;
+        if (parsedStart != null) {
+          _focusFlowStartedAt = parsedStart;
+          _ensureFocusTickerRunning();
+        }
+        return;
+      }
       final endsAtStr = map['endsAt'] as String?;
       final parsedEnd = endsAtStr != null ? DateTime.tryParse(endsAtStr) : null;
       if (parsedEnd != null) {
@@ -279,6 +455,30 @@ class TempoController extends ChangeNotifier {
   }
 
   void toggleFocusStartPause() {
+    if (_focusIsFlowtime) {
+      if (_focusFlowStartedAt != null) {
+        _focusFlowPausedElapsed = focusElapsedSeconds;
+        _focusFlowStartedAt = null;
+        _focusTicker?.cancel();
+        AmbientSoundService.stop();
+        LiveActivityService.endAll();
+        _persistFocusState();
+        notifyListeners();
+        return;
+      }
+      _focusFlowStartedAt = DateTime.now();
+      _pinnedIslandItemId = null;
+      AmbientSoundService.setSoundscape(
+        focusSoundscape,
+        playing: true,
+        volume: settings.ambientVolume,
+      );
+      _ensureFocusTickerRunning();
+      _persistFocusState();
+      notifyListeners();
+      return;
+    }
+
     if (_focusEndsAt != null) {
       // Pause: freeze exact remaining wall-clock seconds
       _focusPausedRemaining = focusRemainingSeconds;
@@ -303,11 +503,17 @@ class TempoController extends ChangeNotifier {
 
     if (_focusPausedRemaining <= 0) {
       _focusPausedRemaining = _focusTotalSeconds;
+      _firedHalfPulse = false;
+      _firedFiveMinPulse = false;
     }
     final now = DateTime.now();
     _focusEndsAt = now.add(Duration(seconds: _focusPausedRemaining));
     _pinnedIslandItemId = null;
-    AmbientSoundService.setSoundscape(focusSoundscape, playing: true);
+    AmbientSoundService.setSoundscape(
+      focusSoundscape,
+      playing: true,
+      volume: settings.ambientVolume,
+    );
     LiveActivityService.startOrUpdateFocus(
       title: focusLinkedItem?.title ??
           (_focusIsBreak ? 'Calm Recharge' : 'Deep Focus'),
@@ -331,9 +537,16 @@ class TempoController extends ChangeNotifier {
   }
 
   Future<void> completeFocusNow() async {
+    final loggedMins = _focusIsFlowtime
+        ? (focusElapsedSeconds / 60).round().clamp(1, 360)
+        : (_focusTotalSeconds / 60).round().clamp(1, 240);
     _focusTicker?.cancel();
     _focusEndsAt = null;
     _focusPausedRemaining = 0;
+    _focusFlowStartedAt = null;
+    _focusFlowPausedElapsed = 0;
+    _firedHalfPulse = false;
+    _firedFiveMinPulse = false;
     AmbientSoundService.stop();
     await LiveActivityService.endAll();
     await notifications.cancelFocusTimerAlert();
@@ -343,7 +556,7 @@ class TempoController extends ChangeNotifier {
     if (!_focusIsBreak) {
       await logFocusSession(
         itemId: linked?.id,
-        durationMinutes: (_focusTotalSeconds / 60).round().clamp(1, 240),
+        durationMinutes: loggedMins,
         completed: true,
       );
     }
@@ -351,9 +564,40 @@ class TempoController extends ChangeNotifier {
     _lastFocusNotice = _focusIsBreak
         ? 'Break finished — ready for your next focus block.'
         : (linked != null
-            ? 'Logged ${(_focusTotalSeconds / 60).round()}m on "${linked.title}".'
-            : 'Focus sprint logged nicely.');
+            ? 'Fired a new vessel · logged ${loggedMins}m on "${linked.title}".'
+            : 'Fired a new ceramic vessel · logged ${loggedMins}m focus.');
     notifyListeners();
+  }
+
+  /// Reconciles actions queued while the app was closed by iOS 17+ Interactive
+  /// Home Screen Widgets (`ToggleRoutineIntent`) and Siri / Action Button.
+  Future<void> _reconcileNativeIosActions() async {
+    final actions = await LiveActivityService.drainPendingNativeActions();
+    if (actions.isEmpty) return;
+
+    final toggledIds = (actions['toggledRoutineIds'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toList();
+    for (final id in toggledIds) {
+      final item = _items.where((i) => i.id == id && !i.isDeleted).firstOrNull;
+      if (item != null) {
+        await markItemDone(item);
+      }
+    }
+
+    final siriInboxTitles = (actions['siriInboxTitles'] as List<dynamic>? ?? [])
+        .map((e) => e.toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    for (final title in siriInboxTitles) {
+      await captureInboxThought(title);
+    }
+
+    final startFocusMins = (actions['startFocusMinutes'] as num?)?.toInt();
+    if (startFocusMins != null && startFocusMins > 0 && !focusRunning) {
+      setCustomFocusMinutes(startFocusMins);
+      toggleFocusStartPause();
+    }
   }
 
   /// Called on app resume so any backgrounded wall-clock focus timer catches up,
@@ -369,10 +613,13 @@ class TempoController extends ChangeNotifier {
       completions: _completions,
       settings: settings,
     );
-    if (_focusEndsAt != null && !DateTime.now().isBefore(_focusEndsAt!)) {
+    if (!_focusIsFlowtime &&
+        _focusEndsAt != null &&
+        !DateTime.now().isBefore(_focusEndsAt!)) {
       await completeFocusNow();
     }
     await _drainBackgroundNotificationActions();
+    await _reconcileNativeIosActions();
     notifyListeners();
   }
 
@@ -438,6 +685,7 @@ class TempoController extends ChangeNotifier {
 
     await _restoreFocusState(prefs);
     await _drainBackgroundNotificationActions();
+    await _reconcileNativeIosActions();
     final launchAction = await notifications.getInitialLaunchAction();
     if (launchAction != null) {
       await _handleNotificationAction(launchAction.$1, launchAction.$2);
@@ -492,6 +740,7 @@ class TempoController extends ChangeNotifier {
         final reminders = await notifications.syncReminders(
           items: _items,
           settings: settings,
+          completions: _completions,
         );
         await db.replaceReminders(reminders);
       } while (_syncQueued);
@@ -555,13 +804,155 @@ class TempoController extends ChangeNotifier {
   // ---- Daily Energy Check-In, Brain Dump Inbox, Running Late Shift & Evening Shutdown ----
 
   Future<void> setDailyEnergy(DailyEnergyLevel level, {DateTime? now}) async {
-    final key = RepeatEngine.dateKey(now ?? DateTime.now());
+    final clock = now ?? DateTime.now();
+    final key = RepeatEngine.dateKey(clock);
+    final nextHist = Map<String, String>.from(settings.dailyEnergyHistory);
+    nextHist[key] = level.key;
+    // Trim history cleanly to last 35 days
+    final cutoff = RepeatEngine.dateOnly(clock).subtract(const Duration(days: 35));
+    nextHist.removeWhere((k, _) => RepeatEngine.parseDateKey(k).isBefore(cutoff));
     await updateSettings(
       settings.copyWith(
         dailyEnergyKey: level.key,
         dailyEnergyDateKey: key,
+        dailyEnergyHistory: nextHist,
       ),
     );
+  }
+
+  /// Guided Morning Planning Ritual: sets daily energy, optional calm capacity,
+  /// pulls selected Inbox or overdue dots cleanly into Today, and closes the
+  /// morning ritual chip for today.
+  Future<int> completeMorningPlan({
+    DailyEnergyLevel? energy,
+    List<String> pullToTodayIds = const [],
+    int? capacityMinutes,
+    DateTime? now,
+  }) async {
+    final clock = now ?? DateTime.now();
+    final today = RepeatEngine.dateOnly(clock);
+    final todayKey = RepeatEngine.dateKey(clock);
+
+    final toUpdate = <TempoItemModel>[];
+    for (final id in pullToTodayIds) {
+      final item = _items.where((i) => i.id == id && !i.isDeleted).firstOrNull;
+      if (item == null) continue;
+      if (item.isInbox) {
+        toUpdate.add(
+          item.copyWith(
+            type: ItemType.deadline,
+            dueAt: DateTime(today.year, today.month, today.day, 18, 0),
+            clearStartAt: true,
+            clearEndAt: true,
+            updatedAt: clock,
+          ),
+        );
+      } else if (item.type == ItemType.deadline && item.dueAt != null) {
+        toUpdate.add(
+          item.copyWith(
+            dueAt: DateTime(
+              today.year,
+              today.month,
+              today.day,
+              item.dueAt!.hour,
+              item.dueAt!.minute,
+            ),
+            clearSnoozedUntil: true,
+            updatedAt: clock,
+          ),
+        );
+      }
+    }
+    if (toUpdate.isNotEmpty) {
+      await db.upsertItemsBatch(toUpdate);
+    }
+
+    final nextHist = Map<String, String>.from(settings.dailyEnergyHistory);
+    if (energy != null) nextHist[todayKey] = energy.key;
+    await updateSettings(
+      settings.copyWith(
+        dailyEnergyKey: energy?.key ?? settings.dailyEnergyKey,
+        dailyEnergyDateKey:
+            energy != null ? todayKey : settings.dailyEnergyDateKey,
+        dailyEnergyHistory: nextHist,
+        dailyCapacityMinutes: capacityMinutes ?? settings.dailyCapacityMinutes,
+        morningPlanDateKey: todayKey,
+      ),
+    );
+    return toUpdate.length;
+  }
+
+  /// Steps a Quantity Routine's daily bead count (e.g. `4/8 glasses`) and
+  /// automatically marks the routine Done when reaching `targetCount`.
+  Future<int> stepRoutineProgress(
+    TempoItemModel routine,
+    int delta, {
+    DateTime? day,
+  }) async {
+    final targetDay = day ?? DateTime.now();
+    final dateKey = RepeatEngine.dateKey(targetDay);
+    final mapKey = '${routine.id}_$dateKey';
+    final current = settings.routineProgressCounts[mapKey] ?? 0;
+    final next = (current + delta).clamp(0, routine.targetCount);
+    final counts = Map<String, int>.from(settings.routineProgressCounts);
+    counts[mapKey] = next;
+    // Prune counts older than 14 days
+    final cutoff =
+        RepeatEngine.dateOnly(targetDay).subtract(const Duration(days: 14));
+    counts.removeWhere((k, _) {
+      final idx = k.lastIndexOf('_');
+      if (idx <= 0) return false;
+      final dStr = k.substring(idx + 1);
+      return RepeatEngine.parseDateKey(dStr).isBefore(cutoff);
+    });
+    await updateSettings(settings.copyWith(routineProgressCounts: counts));
+
+    final isDone = completionStateFor(routine.id, targetDay) == CompletionState.done;
+    if (next >= routine.targetCount && !isDone) {
+      SoundHaptics.celebrate();
+      await setItemDoneExplicit(routine, done: true, day: targetDay);
+    } else if (next < routine.targetCount && isDone) {
+      await setItemDoneExplicit(routine, done: false, day: targetDay);
+    }
+    return next;
+  }
+
+  /// Skips just a single occurrence date of a repeating schedule without
+  /// deleting the entire recurring series!
+  Future<void> skipSingleOccurrence(TempoItemModel item, DateTime day) async {
+    final key = RepeatEngine.dateKey(day);
+    final existing = List<String>.from(item.repeatRule.exceptionDates);
+    if (!existing.contains(key)) {
+      existing.add(key);
+      await saveItem(
+        item.copyWith(
+          repeatRule: item.repeatRule.copyWith(exceptionDates: existing),
+        ),
+      );
+    }
+  }
+
+  /// Offline RFC 5545 `.ics` export & import (Apple/Google/Outlook compatible).
+  String exportIcsContent() => IcsService.exportToIcs(_items);
+
+  Future<int> importIcsContent(String rawIcs) async {
+    final parsed = IcsService.importFromIcs(rawIcs);
+    if (parsed.isEmpty) return 0;
+    final existingExt = _items
+        .map((i) => i.externalCalendarId)
+        .whereType<String>()
+        .toSet();
+    final fresh = parsed
+        .where(
+          (i) =>
+              i.externalCalendarId == null ||
+              !existingExt.contains(i.externalCalendarId),
+        )
+        .toList();
+    if (fresh.isNotEmpty) {
+      await db.upsertItemsBatch(fresh);
+    }
+    return fresh.length;
   }
 
   /// 1-tap Running Late spillover: shifts remaining unstarted one-off schedules
@@ -749,6 +1140,8 @@ class TempoController extends ChangeNotifier {
       startByAt: parsed.dueAt?.subtract(const Duration(days: 1)),
       repeatRule: parsed.repeatRule,
       priority: parsed.priority,
+      tag: parsed.tag,
+      reminderOffsetsMinutes: parsed.reminderOffsetsMinutes,
       updatedAt: now,
     );
     return saveItem(item);
@@ -793,7 +1186,42 @@ class TempoController extends ChangeNotifier {
     final key = RepeatEngine.dateKey(targetDay);
     final now = DateTime.now();
 
-    if (item.type == ItemType.routine || item.repeatRule.isRepeating) {
+    // Recurring Deadline: record completion & advance dueAt to next occurrence!
+    if (done &&
+        item.type == ItemType.deadline &&
+        item.repeatRule.isRepeating &&
+        item.dueAt != null) {
+      final nextDue = RepeatEngine.nextDueAfterCompletion(item, item.dueAt!);
+      await db.upsertCompletion(
+        CompletionRecord(
+          id: '${item.id}_$key',
+          itemId: item.id,
+          dateKey: key,
+          state: CompletionState.done,
+          completedAt: now,
+          updatedAt: now,
+        ),
+      );
+      if (nextDue != null) {
+        final resetSubtasks =
+            item.subtasks.map((s) => s.copyWith(done: false)).toList();
+        await saveItem(
+          item.copyWith(
+            dueAt: nextDue,
+            startByAt: item.startByAt != null
+                ? nextDue.subtract(item.dueAt!.difference(item.startByAt!))
+                : null,
+            subtasks: resetSubtasks,
+            status: ItemStatus.active,
+            clearSnoozedUntil: true,
+          ),
+        );
+        return;
+      }
+    }
+
+    if (item.type == ItemType.routine ||
+        (item.type == ItemType.schedule && item.repeatRule.isRepeating)) {
       await db.upsertCompletion(
         CompletionRecord(
           id: '${item.id}_$key',
@@ -831,10 +1259,10 @@ class TempoController extends ChangeNotifier {
 
   Future<void> markItemDone(TempoItemModel item, {DateTime? day}) async {
     final targetDay = day ?? DateTime.now();
-    final isCurrentlyDone =
-        (item.type == ItemType.routine || item.repeatRule.isRepeating)
-            ? completionStateFor(item.id, targetDay) == CompletionState.done
-            : item.isDone;
+    final isCurrentlyDone = (item.type == ItemType.routine ||
+            (item.type == ItemType.schedule && item.repeatRule.isRepeating))
+        ? completionStateFor(item.id, targetDay) == CompletionState.done
+        : item.isDone;
     await setItemDoneExplicit(item, done: !isCurrentlyDone, day: targetDay);
   }
 
@@ -1212,6 +1640,8 @@ class TempoController extends ChangeNotifier {
       endAt: DateTime(today.year, today.month, today.day, 9, 45),
       repeatRule: const RepeatRule(frequency: RepeatFrequency.weekdays),
       priority: ItemPriority.medium,
+      tag: 'work',
+      bufferMinutes: 10,
       links: const [
         ItemLink(label: 'Meeting Room', url: 'https://meet.google.com'),
       ],
@@ -1259,6 +1689,7 @@ class TempoController extends ChangeNotifier {
       dueAt: now.add(const Duration(hours: 5, minutes: 20)),
       startByAt: now.add(const Duration(hours: 1)),
       priority: ItemPriority.urgent,
+      tag: 'study',
       subtasks: const [
         Subtask(id: 'st1', title: 'Review data schema diagram', done: true),
         Subtask(id: 'st2', title: 'Polish ceramic clay hero cards', done: true),
@@ -1295,6 +1726,7 @@ class TempoController extends ChangeNotifier {
           ),
       repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
       priority: ItemPriority.medium,
+      tag: 'health',
       routineSteps: const [
         RoutineStep(
             id: 'rs1', title: 'Make tea & silence phone', durationSeconds: 120),
@@ -1316,6 +1748,7 @@ class TempoController extends ChangeNotifier {
           ),
       repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
       priority: ItemPriority.medium,
+      tag: 'health',
       routineSteps: const [
         RoutineStep(
             id: 'rs4', title: 'Neck & shoulder rolls', durationSeconds: 90),
@@ -1327,17 +1760,33 @@ class TempoController extends ChangeNotifier {
       updatedAt: now,
     );
 
+    final r3 = TempoItemModel(
+      id: 'seed_routine_hydrate',
+      type: ItemType.routine,
+      title: 'Hydrate · 4 Glasses',
+      notes: 'Tap +1 bead each time you refill your ceramic cup.',
+      startAt: today.subtract(const Duration(days: 7)).add(
+            const Duration(hours: 10, minutes: 0),
+          ),
+      repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+      priority: ItemPriority.medium,
+      tag: 'health',
+      targetCount: 4,
+      updatedAt: now,
+    );
+
     final inbox1 = TempoItemModel(
       id: 'seed_inbox_1',
       type: ItemType.deadline,
       title: 'Pick up ceramic studio notebook',
       notes: 'Undated Brain Dump thought — triage whenever you have a minute.',
       priority: ItemPriority.medium,
+      tag: 'personal',
       updatedAt: now,
     );
 
     // Atomic single transaction batch — zero sync storm!
-    await db.upsertItemsBatch([s1, s2, s3, d1, d2, r1, r2, inbox1]);
+    await db.upsertItemsBatch([s1, s2, s3, d1, d2, r1, r2, r3, inbox1]);
 
     final seededCompletions = <CompletionRecord>[];
     for (var offset = 1; offset <= 10; offset++) {

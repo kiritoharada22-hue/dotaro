@@ -18,19 +18,27 @@ enum FocusSoundscape {
       );
 }
 
-/// Generative soothing ambient soundscapes for Focus Room (zero giant MP3s).
+/// Offline generative ambient soundscapes for Focus Room (zero ads, zero login,
+/// works screen-off on iOS via AVAudioEngine and Android via AudioTrack, plus
+/// Web Audio API in browser preview).
 class AmbientSoundService {
   AmbientSoundService._();
 
   static bool get isSupported => impl.isAmbientAudioSupported;
 
-  static void setSoundscape(FocusSoundscape mode, {required bool playing}) {
+  static void setSoundscape(
+    FocusSoundscape mode, {
+    required bool playing,
+    double volume = 0.55,
+  }) {
     if (!playing || mode == FocusSoundscape.off) {
       impl.stopAmbient();
     } else {
-      impl.startAmbient(mode.key);
+      impl.startAmbient(mode.key, volume: volume);
     }
   }
+
+  static void setVolume(double volume) => impl.setAmbientVolume(volume);
 
   static void stop() => impl.stopAmbient();
 }

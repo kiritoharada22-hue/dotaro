@@ -9,11 +9,12 @@ import '../services/widget_sync_service.dart';
 import '../theme/tempo_theme.dart';
 import 'clay_glass.dart';
 
-/// Calm editorial clay item row:
-/// - Maximum 2 clean lines (Title + single quiet middot metadata summary)
-/// - Square-to-circle morphing checkbox
-/// - Smooth fold/compression into a recessed warm clay tile when completed
-/// - Supports seamless ClayMorphRoute expansion via [onTapWithContext]
+/// Editorial Satin-Porcelain Item Row:
+/// - Designed to sit seamlessly inside `PorcelainGroupedList` (`grouped: true`)
+///   killing the "12 separate cards" AI-template soup!
+/// - Crisp full-width title, tabular time/countdown, subtle 3D ceramic bead dot,
+///   lightweight inline `#Tag` tint (never squeezing the title!), and tactile
+///   3D bead stepper for Quantity Routines.
 class TempoItemCard extends StatelessWidget {
   const TempoItemCard({
     super.key,
@@ -30,7 +31,10 @@ class TempoItemCard extends StatelessWidget {
     this.now,
     this.onSkipRoutine,
     this.onStartStepTimer,
+    this.routineProgress = 0,
+    this.onStepProgress,
     this.showTypeInSubtitle = true,
+    this.grouped = false,
   });
 
   final TempoItemModel item;
@@ -46,7 +50,25 @@ class TempoItemCard extends StatelessWidget {
   final VoidCallback? onLongPress;
   final VoidCallback? onSkipRoutine;
   final VoidCallback? onStartStepTimer;
+  final int routineProgress;
+  final ValueChanged<int>? onStepProgress;
   final bool showTypeInSubtitle;
+  final bool grouped;
+
+  Color _tagColor(TempoPalette p, String tagKey) {
+    switch (tagKey) {
+      case 'work':
+        return p.schedule;
+      case 'study':
+        return p.accent;
+      case 'health':
+        return p.routine;
+      case 'personal':
+        return p.sunshine;
+      default:
+        return p.textMuted;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,20 +76,245 @@ class TempoItemCard extends StatelessWidget {
     final clock = now ?? DateTime.now();
     final accent = p.colorForType(item.type.key);
     final settled = isDone || isSkipped;
-    final cardFill = settled ? p.clayWell : p.claySurface;
     final textTheme = Theme.of(context).textTheme;
+    final isQuantity = item.isQuantityRoutine && onStepProgress != null;
+    final tagObj = ItemTag.fromKey(item.tag);
 
     final subtitle = _buildCalmSubtitle(clock);
 
-    final card = Builder(
-      builder: (cardCtx) => AnimatedContainer(
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeInOutCubicEmphasized,
-        child: ClayCard(
+    final rowBody = AnimatedOpacity(
+      duration: const Duration(milliseconds: 240),
+      opacity: settled ? 0.50 : 1.0,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          ClayCheckbox(
+            checked: isDone,
+            skipped: isSkipped,
+            color: accent,
+            onTap: () {
+              if (!isDone) {
+                SoundHaptics.checkDone();
+              } else {
+                SoundHaptics.tap();
+              }
+              onToggleDone();
+            },
+            semanticLabel: isDone
+                ? 'Mark ${item.title} active'
+                : 'Mark ${item.title} done',
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium?.copyWith(
+                    decoration: isDone ? TextDecoration.lineThrough : null,
+                    decorationThickness: 1.6,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    DotaroBead(
+                      color: hasClash ? p.danger : accent,
+                      size: 7.5,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: hasClash ? p.danger : p.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    if (tagObj != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '#${tagObj.label}',
+                        style: textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          color: _tagColor(p, tagObj.key),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                    if (item.isMuted)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 5),
+                        child: Icon(
+                          LucideIcons.bellOff,
+                          size: 12,
+                          color: p.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
+                // Sculpted 3D ceramic bead strip for Quantity Routines
+                if (isQuantity && !isSkipped) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: List.generate(
+                          item.targetCount.clamp(2, 12),
+                          (i) {
+                            final filled = i < routineProgress || isDone;
+                            return filled
+                                ? DotaroBead(color: accent, size: 11)
+                                : Container(
+                                    width: 11,
+                                    height: 11,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: p.clayWell,
+                                    ),
+                                  );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '${isDone ? item.targetCount : routineProgress}/${item.targetCount}',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                // Quiet inline subtask progress bar
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeInOutCubicEmphasized,
+                  child: (!settled &&
+                          item.type == ItemType.deadline &&
+                          item.subtasks.isNotEmpty)
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: ClayProgressBar(
+                                  value: item.subtaskProgress,
+                                  color: accent,
+                                  height: 4.5,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${item.subtasks.where((s) => s.done).length}/${item.subtasks.length}',
+                                style: textTheme.labelSmall?.copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          if (isQuantity && !isSkipped)
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                SoundHaptics.tap();
+                onStepProgress!(1);
+              },
+              child: Container(
+                constraints:
+                    const BoxConstraints(minWidth: 42, minHeight: 34),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: p.isDark ? 0.24 : 0.13),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Center(
+                  child: Text(
+                    '+1',
+                    style: textTheme.labelLarge?.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (!settled &&
+              item.type == ItemType.routine &&
+              onStartStepTimer != null &&
+              item.routineSteps.isNotEmpty)
+            IconButton(
+              tooltip: 'Run step timer',
+              visualDensity: VisualDensity.compact,
+              onPressed: () {
+                SoundHaptics.tap();
+                onStartStepTimer!();
+              },
+              icon: Icon(LucideIcons.play, size: 16, color: accent),
+            ),
+        ],
+      ),
+    );
+
+    final interactiveRow = Builder(
+      builder: (cardCtx) {
+        if (grouped) {
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              splashColor: accent.withValues(alpha: 0.07),
+              highlightColor: accent.withValues(alpha: 0.04),
+              onTap: () {
+                SoundHaptics.squish();
+                if (onTapWithContext != null) {
+                  onTapWithContext!(cardCtx);
+                } else {
+                  onTap?.call();
+                }
+              },
+              onLongPress: onLongPress,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  settled ? 10 : 13,
+                  14,
+                  settled ? 10 : 13,
+                ),
+                child: rowBody,
+              ),
+            ),
+          );
+        }
+
+        final cardFill = settled ? p.clayWell : p.claySurface;
+        return ClayCard(
           surfaceColor: cardFill,
           accentColor: settled ? null : accent,
           borderRadius: settled ? 20 : 24,
-          elevation: settled ? 0.35 : 0.9,
+          elevation: settled ? 0.3 : 0.85,
           onTap: () {
             if (onTapWithContext != null) {
               onTapWithContext!(cardCtx);
@@ -77,127 +324,13 @@ class TempoItemCard extends StatelessWidget {
           },
           onLongPress: onLongPress,
           padding: EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: settled ? 10 : 14,
+            horizontal: 10,
+            vertical: settled ? 10 : 13,
           ),
           semanticLabel: '${item.type.label}: ${item.title}',
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 260),
-            opacity: settled ? 0.62 : 1.0,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                ClayCheckbox(
-                  checked: isDone,
-                  skipped: isSkipped,
-                  color: accent,
-                  onTap: () {
-                    if (!isDone) {
-                      SoundHaptics.checkDone();
-                    } else {
-                      SoundHaptics.tap();
-                    }
-                    onToggleDone();
-                  },
-                  semanticLabel: isDone
-                      ? 'Mark ${item.title} active'
-                      : 'Mark ${item.title} done',
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleMedium?.copyWith(
-                          decoration:
-                              isDone ? TextDecoration.lineThrough : null,
-                          decorationThickness: 1.8,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: hasClash ? p.danger : accent,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: hasClash ? p.danger : p.textMuted,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      // Smooth fold-away subtask progress bar for active deadlines
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 280),
-                        curve: Curves.easeInOutCubicEmphasized,
-                        child: (!settled &&
-                                item.type == ItemType.deadline &&
-                                item.subtasks.isNotEmpty)
-                            ? Padding(
-                                padding: const EdgeInsets.only(top: 9),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: ClayProgressBar(
-                                        value: item.subtaskProgress,
-                                        color: accent,
-                                        height: 6,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '${item.subtasks.where((s) => s.done).length}/${item.subtasks.length}',
-                                      style: textTheme.labelSmall,
-                                    ),
-                                  ],
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                if (!settled &&
-                    item.type == ItemType.routine &&
-                    onStartStepTimer != null &&
-                    item.routineSteps.isNotEmpty)
-                  IconButton(
-                    tooltip: 'Run step timer',
-                    onPressed: () {
-                      SoundHaptics.tap();
-                      onStartStepTimer!();
-                    },
-                    icon: Icon(LucideIcons.play, size: 17, color: accent),
-                  )
-                else
-                  Icon(
-                    LucideIcons.chevronRight,
-                    size: 16,
-                    color: p.textMuted.withValues(alpha: 0.55),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+          child: rowBody,
+        );
+      },
     );
 
     return Dismissible(
@@ -213,16 +346,15 @@ class TempoItemCard extends StatelessWidget {
         return false;
       },
       background: Container(
-        margin: const EdgeInsets.symmetric(vertical: 2),
         padding: const EdgeInsets.symmetric(horizontal: 22),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(grouped ? 0 : 24),
           color: p.routine,
         ),
         alignment: Alignment.centerLeft,
         child: const Row(
           children: [
-            Icon(LucideIcons.check, color: Colors.white, size: 20),
+            Icon(LucideIcons.check, color: Colors.white, size: 19),
             SizedBox(width: 8),
             Text(
               'Done',
@@ -235,10 +367,9 @@ class TempoItemCard extends StatelessWidget {
         ),
       ),
       secondaryBackground: Container(
-        margin: const EdgeInsets.symmetric(vertical: 2),
         padding: const EdgeInsets.symmetric(horizontal: 22),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(grouped ? 0 : 24),
           color: p.sunshine,
         ),
         alignment: Alignment.centerRight,
@@ -253,11 +384,11 @@ class TempoItemCard extends StatelessWidget {
               ),
             ),
             SizedBox(width: 8),
-            Icon(LucideIcons.alarmClock, color: Colors.white, size: 20),
+            Icon(LucideIcons.alarmClock, color: Colors.white, size: 19),
           ],
         ),
       ),
-      child: card,
+      child: interactiveRow,
     );
   }
 
@@ -268,17 +399,20 @@ class TempoItemCard extends StatelessWidget {
     ];
 
     if (item.isInbox) {
-      parts.add('Inbox · Unscheduled');
+      parts.add('Inbox');
       if (item.priority.value >= ItemPriority.high.value) {
         parts.add(item.priority.label);
       }
     } else if (item.type == ItemType.schedule) {
-      if (item.startAt != null) {
+      if (item.isAllDay) {
+        parts.add('All day');
+      } else if (item.startAt != null) {
         final range = item.endAt != null
             ? '${tf.format(item.startAt!)}–${tf.format(item.endAt!)}'
             : tf.format(item.startAt!);
         parts.add(range);
       }
+      if (item.bufferMinutes > 0) parts.add('+${item.bufferMinutes}m prep');
       if (hasClash) parts.add('Overlap');
       if (item.repeatRule.isRepeating) {
         parts.add(
@@ -291,12 +425,21 @@ class TempoItemCard extends StatelessWidget {
       if (item.dueAt != null) {
         parts.add(WidgetSyncService.formatCountdown(item.dueAt!, clock));
       }
+      if (item.repeatRule.isRepeating) {
+        parts.add(item.repeatRule.summary);
+      }
       if (item.priority.value >= ItemPriority.high.value) {
         parts.add(item.priority.label);
       }
     } else if (item.type == ItemType.routine) {
       final st = streak?.currentStreak ?? 0;
-      parts.add(isSkipped ? 'Skipped today' : '$st-day streak');
+      if (item.repeatRule.frequency == RepeatFrequency.timesPerWeek) {
+        final quota = item.repeatRule.timesPerWeek ?? 3;
+        final wkDone = streak?.weeklyDoneCount ?? 0;
+        parts.add('$wkDone/$quota wk');
+      } else {
+        parts.add(isSkipped ? 'Skipped' : '${st}d streak');
+      }
       if (item.startAt != null) {
         parts.add(tf.format(item.startAt!));
       }

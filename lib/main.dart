@@ -297,8 +297,8 @@ class _ResponsivePreviewHost extends StatelessWidget {
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: isDark
-                        ? const Color(0xFF2E2622)
-                        : const Color(0xFFFFFDF9),
+                        ? const Color(0xFF1D1D26)
+                        : const Color(0xFFFFFFFF),
                     borderRadius: BorderRadius.circular(48),
                     boxShadow: [
                       BoxShadow(
@@ -815,12 +815,16 @@ class _MorphingClayDockState extends State<_MorphingClayDock>
             final lozengeLeft = (slotPos * slotW - (lozengeW - slotW) * 0.5)
                 .clamp(0.0, fullInnerW - lozengeW);
 
-            final plusBg = (p.isDark && p.deadline.computeLuminance() > 0.26)
-                ? Color.lerp(p.deadline, Colors.black, 0.20)!
-                : p.deadline;
+            final plusBg = p.isDark ? p.deadline : p.textPrimary;
 
             return Align(
-              alignment: Alignment.bottomCenter,
+              // Glides smoothly from centered pill -> bottom-right corner when
+              // scrolling down so it NEVER blocks center list card text!
+              alignment: Alignment.lerp(
+                Alignment.bottomCenter,
+                Alignment.bottomRight,
+                t,
+              )!,
               child: SizedBox(
                 width: dockW,
                 height: dockH,

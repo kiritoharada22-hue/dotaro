@@ -357,6 +357,8 @@ class AppDatabase extends _$AppDatabase {
       }
     }
 
+    final meta = TempoItemModel.decodeRepeatRuleWithMeta(row.repeatRuleJson);
+
     return TempoItemModel(
       id: row.id,
       type: ItemType.fromKey(row.type),
@@ -366,7 +368,7 @@ class AppDatabase extends _$AppDatabase {
       endAt: row.endAt,
       dueAt: row.dueAt,
       startByAt: row.startByAt,
-      repeatRule: RepeatRule.decode(row.repeatRuleJson),
+      repeatRule: meta.rule,
       priority: ItemPriority.fromValue(row.priority),
       status: ItemStatus.fromKey(row.status),
       snoozedUntil: row.snoozedUntil,
@@ -376,6 +378,11 @@ class AppDatabase extends _$AppDatabase {
       attachments: decodeList(row.attachmentsJson, ItemAttachment.fromJson),
       locationReminder: loc,
       externalCalendarId: row.externalCalendarId,
+      isAllDay: meta.isAllDay,
+      reminderOffsetsMinutes: meta.reminderOffsetsMinutes,
+      tag: meta.tag,
+      bufferMinutes: meta.bufferMinutes,
+      targetCount: meta.targetCount,
       updatedAt: row.updatedAt,
       deletedAt: row.deletedAt,
     );
@@ -391,7 +398,7 @@ class AppDatabase extends _$AppDatabase {
       endAt: Value(item.endAt),
       dueAt: Value(item.dueAt),
       startByAt: Value(item.startByAt),
-      repeatRuleJson: Value(item.repeatRule.encode()),
+      repeatRuleJson: Value(item.encodeRepeatRuleWithMeta()),
       priority: Value(item.priority.value),
       status: Value(item.status.key),
       snoozedUntil: Value(item.snoozedUntil),

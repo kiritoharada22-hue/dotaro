@@ -11,6 +11,7 @@ import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
 import '../widgets/item_card.dart';
+import '../widgets/precision_time_sheet.dart';
 import '../widgets/proportional_timeline.dart';
 import '../widgets/snooze_sheet.dart';
 import 'add_edit_sheet.dart';
@@ -338,7 +339,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
         const SizedBox(height: 12),
 
         if (dayItems.isEmpty)
-          ClayCard(
+          GlassSurface(
+            borderRadius: 24,
             padding: const EdgeInsets.all(24),
             child: Center(
               child: Text(
@@ -350,15 +352,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
           )
         else
-          ...dayItems.map((item) {
-            final comp = ctrl.completionStateFor(item.id, _selectedDay);
-            final done =
-                item.type == ItemType.routine || item.repeatRule.isRepeating
-                    ? comp == CompletionState.done
-                    : item.isDone;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: TempoItemCard(
+          PorcelainGroupedList(
+            children: dayItems.map((item) {
+              final comp = ctrl.completionStateFor(item.id, _selectedDay);
+              final done =
+                  item.type == ItemType.routine || item.repeatRule.isRepeating
+                      ? comp == CompletionState.done
+                      : item.isDone;
+              return TempoItemCard(
+                grouped: true,
                 item: item,
                 isDone: done,
                 isSkipped: comp == CompletionState.skipped,
@@ -366,10 +368,21 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 streak: item.type == ItemType.routine
                     ? ctrl.streakFor(item, today: _selectedDay)
                     : null,
+                routineProgress: item.isQuantityRoutine
+                    ? ctrl.routineProgressFor(item.id, _selectedDay)
+                    : 0,
+                onStepProgress: item.isQuantityRoutine
+                    ? (delta) => ctrl.stepRoutineProgress(
+                          item,
+                          delta,
+                          day: _selectedDay,
+                        )
+                    : null,
                 onToggleDone: () => _handleDoneWithUndo(item),
                 onSnooze: () => _handleSnoozeWithUndo(item),
                 onLongPress: () async {
-                  final picked = await showSmartSnoozeSheet(context, item: item);
+                  final picked =
+                      await showSmartSnoozeSheet(context, item: item);
                   if (picked != null) {
                     await _handleSnoozeWithUndo(item, until: picked);
                   }
@@ -385,9 +398,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     ),
                   );
                 },
-              ),
-            );
-          }),
+              );
+            }).toList(),
+          ),
       ],
     );
   }
@@ -576,6 +589,35 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
+  Future<void> _scheduleItemAtSlot(
+    TempoItemModel item,
+    DateTime slotStart,
+  ) async {
+    final ctrl = widget.controller;
+    final original = item;
+    final scheduled = item.copyWith(
+      type: ItemType.schedule,
+      startAt: slotStart,
+      endAt: slotStart.add(const Duration(minutes: 45)),
+      clearDueAt: true,
+      isAllDay: false,
+    );
+    await ctrl.saveItem(scheduled);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Time-blocked "${item.title}" at ${DateFormat('HH:mm').format(slotStart)}',
+        ),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => ctrl.saveItem(original),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDayTimeline(
     BuildContext context,
     TempoPalette p,
@@ -583,45 +625,178 @@ class _CalendarScreenState extends State<CalendarScreen> {
     Set<String> clashIds,
   ) {
     final ctrl = widget.controller;
-    return ProportionalDayTimeline(
-      day: _selectedDay,
-      occurrences: occs,
-      clashIds: clashIds,
-      onTapOccurrence: (blockCtx, occ) {
-        ClayMorphRoute.pushFromContext<void>(
-          originContext: blockCtx,
-          sourceColor: p.claySurface,
-          sourceRadius: 20,
-          builder: (_) => ItemDetailScreen(
-            controller: ctrl,
-            itemId: occ.item.id,
+    final unscheduled = [
+      ...ctrl.inboxItems,
+      ...ctrl.items.where(
+        (i) =>
+            !i.isDeleted &&
+            i.type == ItemType.deadline &&
+            i.status == ItemStatus.active &&
+            !i.isInbox,
+      ),
+    ].take(6).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (unscheduled.isNotEmpty) ...[
+          ClayCard(
+            borderRadius: 22,
+            elevation: 0.55,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(LucideIcons.gripHorizontal,
+                        size: 15, color: p.accent),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        'Drag onto timeline (or tap to pick time)',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: p.textSecondary,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 9),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: unscheduled.map((item) {
+                      final chipColor = item.isInbox ? p.warning : p.deadline;
+                      final pill = Container(
+                        constraints: const BoxConstraints(maxWidth: 168),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: chipColor.withValues(
+                            alpha: p.isDark ? 0.22 : 0.13,
+                          ),
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(
+                            color: chipColor.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              item.isInbox
+                                  ? LucideIcons.inbox
+                                  : LucideIcons.hourglass,
+                              size: 13,
+                              color: chipColor,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: p.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: LongPressDraggable<TempoItemModel>(
+                          data: item,
+                          delay: const Duration(milliseconds: 160),
+                          feedback: Material(
+                            color: Colors.transparent,
+                            child: Transform.scale(scale: 1.05, child: pill),
+                          ),
+                          childWhenDragging: Opacity(opacity: 0.35, child: pill),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(15),
+                            onTap: () async {
+                              final picked = await showPrecisionTimeSheet(
+                                context,
+                                initialTime:
+                                    const TimeOfDay(hour: 10, minute: 0),
+                                title: 'Time-Block "${item.title}"',
+                                accentColor: chipColor,
+                                showQuickJumps: false,
+                              );
+                              if (picked != null) {
+                                final slot = DateTime(
+                                  _selectedDay.year,
+                                  _selectedDay.month,
+                                  _selectedDay.day,
+                                  picked.time.hour,
+                                  picked.time.minute,
+                                );
+                                await _scheduleItemAtSlot(item, slot);
+                              }
+                            },
+                            child: pill,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
           ),
-        );
-      },
-      onShiftLate: (delta) async {
-        final originals = await ctrl.shiftRemainingSchedulesToday(delta);
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).clearSnackBars();
-        if (originals.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('No remaining one-off schedules today to shift.'),
-            ),
-          );
-          return;
-        }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Shifted ${originals.length} schedule${originals.length > 1 ? 's' : ''} +${delta.inMinutes}m',
-            ),
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: () => ctrl.restoreItemsBatch(originals),
-            ),
-          ),
-        );
-      },
+          const SizedBox(height: 12),
+        ],
+        ProportionalDayTimeline(
+          day: _selectedDay,
+          occurrences: occs,
+          clashIds: clashIds,
+          onDropItemAtSlot: _scheduleItemAtSlot,
+          onTapOccurrence: (blockCtx, occ) {
+            ClayMorphRoute.pushFromContext<void>(
+              originContext: blockCtx,
+              sourceColor: p.claySurface,
+              sourceRadius: 20,
+              builder: (_) => ItemDetailScreen(
+                controller: ctrl,
+                itemId: occ.item.id,
+              ),
+            );
+          },
+          onShiftLate: (delta) async {
+            final originals = await ctrl.shiftRemainingSchedulesToday(delta);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).clearSnackBars();
+            if (originals.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('No remaining one-off schedules today to shift.'),
+                ),
+              );
+              return;
+            }
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Shifted ${originals.length} schedule${originals.length > 1 ? 's' : ''} +${delta.inMinutes}m',
+                ),
+                action: SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () => ctrl.restoreItemsBatch(originals),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }
