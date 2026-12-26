@@ -48,7 +48,7 @@ include_island = ENV.fetch('INCLUDE_DYNAMIC_ISLAND', 'true') == 'true'
 ext_name = 'DotaroLiveActivityExtension'
 
 if include_island && !project.targets.any? { |t| t.name == ext_name }
-  ext_target = project.new_target(:app_extension, ext_name, :ios, '16.1')
+  ext_target = project.new_target(:app_extension, ext_name, :ios, '16.2')
   ext_target.source_build_phase.add_file_reference(attr_ref)
   ext_target.source_build_phase.add_file_reference(widget_ref)
 
@@ -57,7 +57,7 @@ if include_island && !project.targets.any? { |t| t.name == ext_name }
     s['PRODUCT_BUNDLE_IDENTIFIER'] = 'app.dotaro.dotaro.LiveActivity'
     s['PRODUCT_NAME'] = '$(TARGET_NAME)'
     s['INFOPLIST_FILE'] = 'DotaroLiveActivity/Info.plist'
-    s['IPHONEOS_DEPLOYMENT_TARGET'] = '16.1'
+    s['IPHONEOS_DEPLOYMENT_TARGET'] = '16.2'
     s['SWIFT_VERSION'] = '5.0'
     s['TARGETED_DEVICE_FAMILY'] = '1,2'
     s['SKIP_INSTALL'] = 'YES'

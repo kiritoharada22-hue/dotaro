@@ -37,7 +37,7 @@ import ActivityKit
 
   private func handleLiveActivityCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
     #if canImport(ActivityKit)
-    if #available(iOS 16.1, *) {
+    if #available(iOS 16.2, *) {
       switch call.method {
       case "isSupported":
         result(ActivityAuthorizationInfo().areActivitiesEnabled)

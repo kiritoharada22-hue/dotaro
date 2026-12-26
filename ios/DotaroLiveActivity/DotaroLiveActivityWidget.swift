@@ -2,7 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 private struct DotaroIslandTheme {
   static func color(for accent: String) -> Color {
     switch accent {
@@ -48,7 +48,7 @@ private struct DotaroIslandTheme {
   }
 }
 
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 struct DotaroLiveActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: DotaroActivityAttributes.self) { context in
@@ -204,7 +204,7 @@ struct DotaroLiveActivityWidget: Widget {
 }
 
 @main
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 struct DotaroLiveActivityBundle: WidgetBundle {
   var body: some Widget {
     DotaroLiveActivityWidget()
