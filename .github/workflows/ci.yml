@@ -12,6 +12,11 @@ on:
         required: false
         default: true
         type: boolean
+      skip_android:
+        description: 'Skip Android APK build (faster iOS-only build)'
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   analyze_and_test:
@@ -29,7 +34,7 @@ jobs:
 
   build_ios_unsigned_ipa:
     name: Build Unsigned iOS IPA (SideStore + Dynamic Island)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -65,6 +70,7 @@ jobs:
   build_android_apk:
     name: Build Android Release APKs
     needs: analyze_and_test
+    if: github.event.inputs.skip_android != 'true' && !contains(github.event.head_commit.message, '[ios-only]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
