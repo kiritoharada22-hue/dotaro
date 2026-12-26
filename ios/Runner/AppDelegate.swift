@@ -6,9 +6,14 @@ import UserNotifications
 import ActivityKit
 #endif
 
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var liveActivityChannel: FlutterMethodChannel?
+  private var widgetSyncChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -32,6 +37,39 @@ import ActivityKit
         self?.handleLiveActivityCall(call: call, result: result)
       }
       self.liveActivityChannel = channel
+
+      let widgetChannel = FlutterMethodChannel(
+        name: "app.dotaro/widget_sync",
+        binaryMessenger: registrar.messenger()
+      )
+      widgetChannel.setMethodCallHandler { [weak self] call, result in
+        self?.handleWidgetSyncCall(call: call, result: result)
+      }
+      self.widgetSyncChannel = widgetChannel
+    }
+  }
+
+  private func handleWidgetSyncCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "saveSnapshot":
+      guard let args = call.arguments as? [String: Any],
+            let json = args["json"] as? String else {
+        result(false)
+        return
+      }
+      let saved = DotaroSharedStore.saveSnapshotJson(json)
+      #if canImport(WidgetKit)
+      if #available(iOS 14.0, *) {
+        WidgetCenter.shared.reloadAllTimelines()
+      }
+      #endif
+      result(saved)
+
+    case "resolvedAppGroup":
+      result(DotaroSharedStore.resolveAppGroupId())
+
+    default:
+      result(FlutterMethodNotImplemented)
     }
   }
 

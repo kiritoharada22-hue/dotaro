@@ -2,9 +2,10 @@
 # Idempotently configures ios/Runner.xcodeproj on macOS CI before `flutter build ios`:
 # 1. Adds custom ceramic notification WAVs (tempo_chime.wav, tempo_marimba.wav, tempo_bell.wav)
 #    to Runner's Copy Bundle Resources phase.
-# 2. Adds shared DotaroActivityAttributes.swift to Runner's Compile Sources phase.
-# 3. Optionally adds the native SwiftUI Dynamic Island WidgetKit extension target
-#    (DotaroLiveActivityExtension) and embeds it in Runner.app/PlugIns (SideStore compatible!).
+# 2. Adds shared DotaroActivityAttributes.swift + DotaroSharedStore.swift to Runner.
+# 3. Assigns App Group entitlements to Runner and DotaroLiveActivityExtension.
+# 4. Optionally adds the unified SwiftUI Dynamic Island + Home/Lock Screen WidgetKit
+#    extension target (DotaroLiveActivityExtension) ordered BEFORE Thin Binary!
 
 require 'xcodeproj'
 
@@ -27,36 +28,54 @@ runner_group = project.main_group.find_subpath('Runner', true)
   end
 end
 
-# 2. Add shared DotaroActivityAttributes.swift to Runner Compile Sources
+# 2. Add Runner entitlements (App Group for SideStore/iOS widgets)
+if File.exist?(File.expand_path('../Runner/Runner.entitlements', __dir__))
+  runner_group.files.find { |f| f.path == 'Runner.entitlements' } ||
+    runner_group.new_file('Runner.entitlements')
+  runner_target.build_configurations.each do |config|
+    config.build_settings['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
+  end
+end
+
+# 3. Register shared & WidgetKit Swift sources
 live_group = project.main_group.find_subpath('DotaroLiveActivity', true)
 live_group.set_source_tree('<group>')
 live_group.set_path('DotaroLiveActivity')
 
 attr_ref = live_group.files.find { |f| f.path == 'DotaroActivityAttributes.swift' } ||
            live_group.new_file('DotaroActivityAttributes.swift')
+store_ref = live_group.files.find { |f| f.path == 'DotaroSharedStore.swift' } ||
+            live_group.new_file('DotaroSharedStore.swift')
 widget_ref = live_group.files.find { |f| f.path == 'DotaroLiveActivityWidget.swift' } ||
              live_group.new_file('DotaroLiveActivityWidget.swift')
-plist_ref = live_group.files.find { |f| f.path == 'Info.plist' } ||
-            live_group.new_file('Info.plist')
+home_lock_ref = live_group.files.find { |f| f.path == 'DotaroHomeAndLockWidgets.swift' } ||
+                live_group.new_file('DotaroHomeAndLockWidgets.swift')
+live_group.files.find { |f| f.path == 'Info.plist' } || live_group.new_file('Info.plist')
+live_group.files.find { |f| f.path == 'DotaroLiveActivityExtension.entitlements' } ||
+  live_group.new_file('DotaroLiveActivityExtension.entitlements')
 
-unless runner_target.source_build_phase.files_references.include?(attr_ref)
-  runner_target.source_build_phase.add_file_reference(attr_ref)
+[attr_ref, store_ref].each do |ref|
+  unless runner_target.source_build_phase.files_references.include?(ref)
+    runner_target.source_build_phase.add_file_reference(ref)
+  end
 end
 
-# 3. Add Dynamic Island WidgetKit Extension target (unless explicitly disabled)
+# 4. Add unified Dynamic Island + Home/Lock Screen WidgetKit Extension target
 include_island = ENV.fetch('INCLUDE_DYNAMIC_ISLAND', 'true') == 'true'
 ext_name = 'DotaroLiveActivityExtension'
 
 if include_island && !project.targets.any? { |t| t.name == ext_name }
   ext_target = project.new_target(:app_extension, ext_name, :ios, '16.2')
-  ext_target.source_build_phase.add_file_reference(attr_ref)
-  ext_target.source_build_phase.add_file_reference(widget_ref)
+  [attr_ref, store_ref, widget_ref, home_lock_ref].each do |ref|
+    ext_target.source_build_phase.add_file_reference(ref)
+  end
 
   ext_target.build_configurations.each do |config|
     s = config.build_settings
     s['PRODUCT_BUNDLE_IDENTIFIER'] = 'app.dotaro.dotaro.LiveActivity'
     s['PRODUCT_NAME'] = '$(TARGET_NAME)'
     s['INFOPLIST_FILE'] = 'DotaroLiveActivity/Info.plist'
+    s['CODE_SIGN_ENTITLEMENTS'] = 'DotaroLiveActivity/DotaroLiveActivityExtension.entitlements'
     s['IPHONEOS_DEPLOYMENT_TARGET'] = '16.2'
     s['SWIFT_VERSION'] = '5.0'
     s['TARGETED_DEVICE_FAMILY'] = '1,2'
@@ -88,8 +107,7 @@ if include_island && !project.targets.any? { |t| t.name == ext_name }
   build_file = embed_phase.add_file_reference(ext_target.product_reference)
   build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
 
-  # Xcode 15/16 requires Embed Foundation Extensions to execute BEFORE Flutter's
-  # "Thin Binary" script phase to avoid a Runner build dependency cycle.
+  # Xcode 15/16 requires Embed Foundation Extensions BEFORE Flutter's "Thin Binary"
   thin_idx = runner_target.build_phases.index { |p| p.respond_to?(:name) && p.name == 'Thin Binary' }
   if thin_idx
     runner_target.build_phases.delete(embed_phase)
@@ -98,4 +116,4 @@ if include_island && !project.targets.any? { |t| t.name == ext_name }
 end
 
 project.save
-puts "Configured ios/Runner.xcodeproj cleanly (WAVs + Dynamic Island=#{include_island})."
+puts "Configured ios/Runner.xcodeproj cleanly (WAVs + Home/Lock Widgets + Dynamic Island=#{include_island})."

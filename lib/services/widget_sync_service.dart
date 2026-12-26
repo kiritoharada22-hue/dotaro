@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:intl/intl.dart';
 
@@ -77,6 +78,8 @@ class WidgetSnapshot {
 /// Widget Studio in sync after every change.
 class WidgetSyncService {
   static const String iosAppGroup = 'group.app.dotaro.dotaro';
+  static const MethodChannel _iosWidgetChannel =
+      MethodChannel('app.dotaro/widget_sync');
 
   WidgetSnapshot buildSnapshot({
     required List<TempoItemModel> items,
@@ -291,6 +294,35 @@ class WidgetSyncService {
     );
 
     if (kIsWeb) return snapshot;
+
+    // On iOS, push the full snapshot JSON through Dotaro's native SideStore-safe
+    // App Group resolver & trigger WidgetCenter.shared.reloadAllTimelines().
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      try {
+        final payload = jsonEncode({
+          'dateLabel': snapshot.dateLabel,
+          'summaryLine': snapshot.summaryLine,
+          'doneCount': snapshot.doneCount,
+          'totalCount': snapshot.totalCount,
+          'nextUpTitle': snapshot.nextUpTitle,
+          'nextUpSubtitle': snapshot.nextUpSubtitle,
+          'nextUpType': snapshot.nextUpType,
+          'topDeadlineTitle': snapshot.topDeadlineTitle,
+          'topDeadlineCountdown': snapshot.topDeadlineCountdown,
+          'topDeadlinePriority': snapshot.topDeadlinePriority,
+          'topDeadlineProgress': snapshot.topDeadlineProgress,
+          'topDeadlineDueEpochMs': snapshot.topDeadlineDueEpochMs.toDouble(),
+          'todayRows': snapshot.todayRows.map((e) => e.toJson()).toList(),
+          'checklistRows':
+              snapshot.checklistRows.map((e) => e.toJson()).toList(),
+        });
+        await _iosWidgetChannel.invokeMethod<bool>('saveSnapshot', {
+          'json': payload,
+        });
+      } catch (e) {
+        debugPrint('iOS native widget sync skipped/error: $e');
+      }
+    }
 
     try {
       if (defaultTargetPlatform == TargetPlatform.iOS) {

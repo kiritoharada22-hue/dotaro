@@ -208,5 +208,9 @@ struct DotaroLiveActivityWidget: Widget {
 struct DotaroLiveActivityBundle: WidgetBundle {
   var body: some Widget {
     DotaroLiveActivityWidget()
+    DotaroTodayWidget()
+    DotaroCountdownWidget()
+    DotaroChecklistWidget()
+    DotaroDailyRingWidget()
   }
 }

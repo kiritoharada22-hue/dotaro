@@ -800,12 +800,26 @@ void main() {
 
       for (final swiftFile in [
         'ios/DotaroLiveActivity/DotaroActivityAttributes.swift',
+        'ios/DotaroLiveActivity/DotaroSharedStore.swift',
         'ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift',
+        'ios/DotaroLiveActivity/DotaroHomeAndLockWidgets.swift',
         'ios/DotaroLiveActivity/Info.plist',
+        'ios/DotaroLiveActivity/DotaroLiveActivityExtension.entitlements',
+        'ios/Runner/Runner.entitlements',
         'ios/scripts/configure_ios_project.rb',
       ]) {
         expect(File(swiftFile).existsSync(), isTrue, reason: 'Missing $swiftFile');
       }
+
+      expect(
+        File('ios/Runner/Runner.entitlements').readAsStringSync(),
+        contains('group.app.dotaro.dotaro'),
+      );
+      expect(
+        File('ios/DotaroLiveActivity/DotaroLiveActivityExtension.entitlements')
+            .readAsStringSync(),
+        contains('group.app.dotaro.dotaro'),
+      );
 
       final pubspec = File('pubspec.yaml').readAsStringSync();
       expect(pubspec, isNot(contains('clay_surface.frag')));

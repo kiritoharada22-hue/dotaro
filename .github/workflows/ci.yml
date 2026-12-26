@@ -51,15 +51,19 @@ jobs:
           ruby ios/scripts/configure_ios_project.rb
       - name: Build Unsigned iOS Release App
         run: flutter build ios --release --no-codesign
-      - name: Verify iOS WAVs & Dynamic Island Extension, then Package Unsigned IPA
+      - name: Verify iOS WAVs, Embed SideStore App Group Entitlements & Package Unsigned IPA
         run: |
           ls -la build/ios/iphoneos/Runner.app/tempo_*.wav
-          if [ -d "build/ios/iphoneos/Runner.app/PlugIns/DotaroLiveActivityExtension.appex" ]; then
-            echo "Verified Dynamic Island extension bundled!"
-            ls -la build/ios/iphoneos/Runner.app/PlugIns/DotaroLiveActivityExtension.appex
-          fi
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+          if [ -d "build/ipa/Payload/Runner.app/PlugIns/DotaroLiveActivityExtension.appex" ]; then
+            echo "Verified Dynamic Island + Home/Lock Screen Widget extension bundled!"
+            ls -la build/ipa/Payload/Runner.app/PlugIns/DotaroLiveActivityExtension.appex
+            codesign --force --sign - --entitlements ios/DotaroLiveActivity/DotaroLiveActivityExtension.entitlements build/ipa/Payload/Runner.app/PlugIns/DotaroLiveActivityExtension.appex
+            codesign -d --entitlements :- build/ipa/Payload/Runner.app/PlugIns/DotaroLiveActivityExtension.appex
+          fi
+          codesign --force --sign - --entitlements ios/Runner/Runner.entitlements build/ipa/Payload/Runner.app
+          codesign -d --entitlements :- build/ipa/Payload/Runner.app
           cd build/ipa && zip -qry ../dotaro-unsigned.ipa Payload
           ls -lh ../dotaro-unsigned.ipa
       - uses: actions/upload-artifact@v4
