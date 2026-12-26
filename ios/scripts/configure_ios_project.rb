@@ -87,6 +87,14 @@ if include_island && !project.targets.any? { |t| t.name == ext_name }
   embed_phase.symbol_dst_subfolder_spec = :plug_ins
   build_file = embed_phase.add_file_reference(ext_target.product_reference)
   build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
+
+  # Xcode 15/16 requires Embed Foundation Extensions to execute BEFORE Flutter's
+  # "Thin Binary" script phase to avoid a Runner build dependency cycle.
+  thin_idx = runner_target.build_phases.index { |p| p.respond_to?(:name) && p.name == 'Thin Binary' }
+  if thin_idx
+    runner_target.build_phases.delete(embed_phase)
+    runner_target.build_phases.insert(thin_idx, embed_phase)
+  end
 end
 
 project.save
