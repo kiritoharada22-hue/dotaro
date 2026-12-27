@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/life_os_models.dart';
 import '../services/run_route_service.dart';
 import '../services/sound_haptics.dart';
+import '../state/life_os_controller.dart';
 import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
@@ -181,7 +182,9 @@ class _GymStudioView extends StatelessWidget {
         useLbs ? double.parse((kg * 2.20462).toStringAsFixed(1)) : kg;
 
     if (los.hasActiveGymWorkout) {
-      return ListView(
+      return ValueListenableBuilder<int>(
+        valueListenable: los.liveTickNotifier,
+        builder: (context, _, _) => ListView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 128),
         children: [
           ClayCard(
@@ -325,6 +328,7 @@ class _GymStudioView extends StatelessWidget {
             label: const Text('Add Exercise'),
           ),
         ],
+      ),
       );
     }
 
@@ -914,110 +918,178 @@ class _StepPill extends StatelessWidget {
 }
 
 // =============================================================================
-// STRAVA-STYLE GPS MORNING RUN + SMART ROUTE RECOMMENDER (LIVE MAP!)
+// STRAVA-STYLE GPS MORNING RUN + SMART ROUTE RECOMMENDER (LIVE MAP + CAMERA!)
 // =============================================================================
-class _StravaGpsRunView extends StatelessWidget {
+class _StravaGpsRunView extends StatefulWidget {
   const _StravaGpsRunView({required this.controller});
   final TempoController controller;
 
   @override
+  State<_StravaGpsRunView> createState() => _StravaGpsRunViewState();
+}
+
+class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
+  final MapController _mapController = MapController();
+  double? _lastLat;
+  double? _lastLng;
+  String? _lastRouteId;
+
+  void _syncMapCamera(LifeOsController los) {
+    final route = los.selectedGuideRoute;
+    final routeChanged = route?.id != _lastRouteId && route != null && route.points.length >= 2;
+    final posChanged = _lastLat != los.mapLat || _lastLng != los.mapLng;
+
+    if (routeChanged) {
+      _lastRouteId = route.id;
+      _lastLat = los.mapLat;
+      _lastLng = los.mapLng;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          final pts = route.points.map((pt) => LatLng(pt.lat, pt.lng)).toList();
+          _mapController.fitCamera(
+            CameraFit.bounds(
+              bounds: LatLngBounds.fromPoints(pts),
+              padding: const EdgeInsets.all(28),
+            ),
+          );
+        } catch (_) {}
+      });
+    } else if (posChanged) {
+      _lastLat = los.mapLat;
+      _lastLng = los.mapLng;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _mapController.move(LatLng(los.mapLat, los.mapLng), 14.3);
+        } catch (_) {}
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
-    final los = controller.lifeOs;
-    // 100% free zero-API-key OpenStreetMap tiles styled natively for Light Porcelain & Velvet Obsidian
+    final los = widget.controller.lifeOs;
     const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-    final guidePoints = (los.selectedGuideRoute?.points ?? const [])
-        .map((pt) => LatLng(pt.lat, pt.lng))
-        .toList();
-    final livePoints =
-        los.runPoints.map((pt) => LatLng(pt.lat, pt.lng)).toList();
+    return ValueListenableBuilder<int>(
+      valueListenable: los.liveTickNotifier,
+      builder: (context, _, _) {
+        _syncMapCamera(los);
+        final guidePoints = (los.selectedGuideRoute?.points ?? const [])
+            .map((pt) => LatLng(pt.lat, pt.lng))
+            .toList();
+        final livePoints =
+            los.runPoints.map((pt) => LatLng(pt.lat, pt.lng)).toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 128),
-      children: [
-        // Live Interactive Porcelain/Obsidian GPS Map
-        ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: Container(
-            height: 248,
-            decoration: BoxDecoration(
-              border: Border.all(color: p.clayBorder),
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 128),
+          children: [
+            // Live Interactive Porcelain/Obsidian GPS Map
+            ClipRRect(
               borderRadius: BorderRadius.circular(28),
-            ),
-            child: Stack(
-              children: [
-                FlutterMap(
-                  options: MapOptions(
-                    initialCenter: LatLng(los.mapLat, los.mapLng),
-                    initialZoom: 13.6,
-                    interactionOptions: const InteractionOptions(
-                      flags: InteractiveFlag.pinchZoom |
-                          InteractiveFlag.doubleTapZoom,
-                    ),
-                  ),
+              child: Container(
+                height: 248,
+                decoration: BoxDecoration(
+                  border: Border.all(color: p.clayBorder),
+                  borderRadius: BorderRadius.circular(28),
+                ),
+                child: Stack(
                   children: [
-                    TileLayer(
-                      urlTemplate: tileUrl,
-                      userAgentPackageName: 'app.dotaro.dotaro',
-                      tileBuilder: (context, tileWidget, tile) {
-                        if (!p.isDark) return tileWidget;
-                        // Bespoke Velvet Obsidian Dark Map filter (zero paid API key!)
-                        return ColorFiltered(
-                          colorFilter: const ColorFilter.matrix([
-                            -0.82, 0, 0, 0, 232,
-                            0, -0.82, 0, 0, 230,
-                            0, 0, -0.76, 0, 240,
-                            0, 0, 0, 1, 0,
-                          ]),
-                          child: tileWidget,
-                        );
-                      },
-                    ),
-                    if (guidePoints.length >= 2)
-                      PolylineLayer(
-                        polylines: [
-                          Polyline(
-                            points: guidePoints,
-                            strokeWidth: 4.5,
-                            color: p.schedule.withValues(alpha: 0.55),
-                          ),
-                        ],
+                    FlutterMap(
+                      mapController: _mapController,
+                      options: MapOptions(
+                        initialCenter: LatLng(los.mapLat, los.mapLng),
+                        initialZoom: 13.8,
+                        interactionOptions: const InteractionOptions(
+                          flags: InteractiveFlag.pinchZoom |
+                              InteractiveFlag.doubleTapZoom,
+                        ),
                       ),
-                    if (livePoints.length >= 2)
-                      PolylineLayer(
-                        polylines: [
-                          Polyline(
-                            points: livePoints,
-                            strokeWidth: 5.5,
-                            color: p.deadline,
+                      children: [
+                        TileLayer(
+                          urlTemplate: tileUrl,
+                          userAgentPackageName: 'app.dotaro.dotaro',
+                          tileBuilder: (context, tileWidget, tile) {
+                            if (!p.isDark) return tileWidget;
+                            return ColorFiltered(
+                              colorFilter: const ColorFilter.matrix([
+                                -0.82, 0, 0, 0, 232,
+                                0, -0.82, 0, 0, 230,
+                                0, 0, -0.76, 0, 240,
+                                0, 0, 0, 1, 0,
+                              ]),
+                              child: tileWidget,
+                            );
+                          },
+                        ),
+                        if (guidePoints.length >= 2)
+                          PolylineLayer(
+                            polylines: [
+                              Polyline(
+                                points: guidePoints,
+                                strokeWidth: 4.5,
+                                color: p.schedule.withValues(alpha: 0.55),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: LatLng(los.mapLat, los.mapLng),
-                          width: 22,
-                          height: 22,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: p.deadline,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 3),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: p.deadline.withValues(alpha: 0.45),
-                                  blurRadius: 10,
+                        if (livePoints.length >= 2)
+                          PolylineLayer(
+                            polylines: [
+                              Polyline(
+                                points: livePoints,
+                                strokeWidth: 5.5,
+                                color: p.deadline,
+                              ),
+                            ],
+                          ),
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: LatLng(los.mapLat, los.mapLng),
+                              width: 22,
+                              height: 22,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: p.deadline,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 3,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: p.deadline.withValues(alpha: 0.45),
+                                      blurRadius: 10,
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: ClayIconButton(
+                        icon: LucideIcons.locateFixed,
+                        tooltip: 'Re-center GPS',
+                        size: 36,
+                        onPressed: () {
+                          SoundHaptics.tap();
+                          los.locateAndRecommendRoutes();
+                          try {
+                            _mapController.move(
+                              LatLng(los.mapLat, los.mapLng),
+                              14.4,
+                            );
+                          } catch (_) {}
+                        },
+                      ),
+                    ),
                 Positioned(
                   top: 12,
                   left: 12,
@@ -1342,6 +1414,8 @@ class _StravaGpsRunView extends StatelessWidget {
         ],
       ],
     );
+      },
+    );
   }
 }
 
@@ -1471,7 +1545,7 @@ class _HiitTimerViewState extends State<_HiitTimerView> {
       } else {
         _timer?.cancel();
         SoundHaptics.celebrate();
-        widget.controller.lifeOs.awardClay(15);
+        widget.controller.lifeOs.awardClayAndPersist(15);
         setState(() {
           _running = false;
           _curRound = 1;
@@ -2084,11 +2158,14 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
 
         // 1. LIVE DYNAMIC ISLAND SLEEP CHECK-IN / ACTIVE SESSION CARD
         if (active != null) ...[
-          _ActiveIdleSessionCard(
-            session: active,
-            onConfirm: los.confirmActiveIdleSession,
-            onCancel: los.cancelActiveIdleSession,
-            onFinish: () => los.finishActiveIdleSession(),
+          ValueListenableBuilder<int>(
+            valueListenable: los.liveTickNotifier,
+            builder: (context, _, _) => _ActiveIdleSessionCard(
+              session: active,
+              onConfirm: los.confirmActiveIdleSession,
+              onCancel: los.cancelActiveIdleSession,
+              onFinish: () => los.finishActiveIdleSession(),
+            ),
           ),
           const SizedBox(height: 14),
         ],
@@ -2515,6 +2592,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
     var cfg = los.autoSleepConfig;
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Auto-Sleep Rules'),
@@ -2528,7 +2606,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Auto-Sleep Dynamic Island Watch'),
                   subtitle: const Text(
-                    'Asks when phone locks during bedtime window',
+                    'Asks when phone locks during bedtime window (quick unlocks auto-cancel)',
                   ),
                   value: cfg.enabled,
                   onChanged: (v) => setS(() => cfg = cfg.copyWith(enabled: v)),
@@ -2572,6 +2650,26 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Minimum unattended gap to auto-log (${cfg.minAutoLogMinutes} min)',
+                  style: Theme.of(ctx).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [45, 60, 90, 120]
+                      .map(
+                        (m) => ChoiceChip(
+                          label: Text('${m}m'),
+                          selected: cfg.minAutoLogMinutes == m,
+                          onSelected: (_) => setS(
+                            () => cfg = cfg.copyWith(minAutoLogMinutes: m),
+                          ),
+                        ),
+                      )
+                      .toList(),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -2820,13 +2918,16 @@ class _ActiveIdleSessionCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'DYNAMIC ISLAND CHECK-IN',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: col,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.9,
+                          letterSpacing: 0.7,
                         ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   RunRouteService.formatDuration(remSec),
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(

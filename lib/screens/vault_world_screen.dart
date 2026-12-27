@@ -592,7 +592,12 @@ class _MoneySpacesTab extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete bill',
-                          onPressed: () => los.deleteBillDeadline(bill.id),
+                          onPressed: () async {
+                            if (bill.linkedDeadlineId != null) {
+                              await controller.deleteItem(bill.linkedDeadlineId!);
+                            }
+                            await los.deleteBillDeadline(bill.id);
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 15,
@@ -999,10 +1004,12 @@ class _MoneySpacesTab extends StatelessWidget {
     var dueDate = DateTime.now().add(const Duration(days: 5));
     var recurringMonthly = true;
     var syncToDeadlines = true;
+    String? errorMsg;
     const cats = ['Bills', 'Rent', 'Utilities', 'Internet', 'Card', 'Insurance'];
 
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Add Bill Deadline'),
@@ -1026,11 +1033,23 @@ class _MoneySpacesTab extends StatelessWidget {
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(labelText: 'Amount due'),
                 ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    errorMsg!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   onPressed: () async {
                     final picked = await showDatePicker(
                       context: ctx,
+                      useRootNavigator: false,
                       initialDate: dueDate,
                       firstDate: DateTime.now().subtract(const Duration(days: 30)),
                       lastDate: DateTime.now().add(const Duration(days: 1095)),
@@ -1094,7 +1113,10 @@ class _MoneySpacesTab extends StatelessWidget {
               onPressed: () async {
                 final title = titleCtrl.text.trim();
                 final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
-                if (title.isEmpty || amt <= 0) return;
+                if (title.isEmpty || amt <= 0) {
+                  setS(() => errorMsg = 'Enter both a bill name and amount > 0.');
+                  return;
+                }
 
                 String? linkedId;
                 if (syncToDeadlines) {
@@ -1138,21 +1160,27 @@ class _MoneySpacesTab extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      amtCtrl.dispose();
+    });
   }
 
   void _logExpenseDialog(BuildContext context) {
     final titleCtrl = TextEditingController();
     final amtCtrl = TextEditingController();
     var category = 'Food';
+    String? errorMsg;
     const cats = ['Food', 'Coffee', 'Bills', 'Transit', 'Shopping', 'Health', 'Fun'];
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Log Expense'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: titleCtrl,
@@ -1169,6 +1197,17 @@ class _MoneySpacesTab extends StatelessWidget {
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Amount'),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
@@ -1193,13 +1232,15 @@ class _MoneySpacesTab extends StatelessWidget {
             FilledButton(
               onPressed: () {
                 final val = double.tryParse(amtCtrl.text.trim()) ?? 0;
-                if (val > 0) {
-                  controller.lifeOs.logExpense(
-                    title: titleCtrl.text,
-                    amount: val,
-                    category: category,
-                  );
+                if (val <= 0) {
+                  setS(() => errorMsg = 'Enter an expense amount > 0.');
+                  return;
                 }
+                controller.lifeOs.logExpense(
+                  title: titleCtrl.text,
+                  amount: val,
+                  category: category,
+                );
                 Navigator.of(ctx).pop();
               },
               child: const Text('Log'),
@@ -1207,7 +1248,10 @@ class _MoneySpacesTab extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      amtCtrl.dispose();
+    });
   }
 
   void _addJarDialog(BuildContext context) {
@@ -1400,15 +1444,20 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
-                      Text(
-                        RunRouteService.formatDuration(los.readingSessionSec),
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineSmall
-                            ?.copyWith(
-                              color: p.schedule,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
+                      ValueListenableBuilder<int>(
+                        valueListenable: los.liveTickNotifier,
+                        builder: (context, _, _) => Text(
+                          RunRouteService.formatDuration(los.readingSessionSec),
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(
+                                color: p.schedule,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
                       ),
                     ],
                   ),

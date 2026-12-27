@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/life_os_models.dart';
 import '../services/ambient_sound_service.dart';
+import '../services/focus_audio_service.dart';
 import '../services/run_route_service.dart';
 import '../services/sound_haptics.dart';
 import '../state/tempo_controller.dart';
@@ -15,7 +16,7 @@ import '../widgets/clay_motion.dart';
 import '../widgets/life_os_shared.dart';
 import 'focus_screen.dart';
 
-/// World 3 — FOCUS (`Timer` · `Rituals` · `Study` · `Desk`)
+/// World 3 — FOCUS (`Timer` · `Audio` · `Rituals` · `Study` · `Desk`)
 class FocusWorldScreen extends StatelessWidget {
   const FocusWorldScreen({super.key, required this.controller});
 
@@ -27,7 +28,7 @@ class FocusWorldScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([controller, los]),
       builder: (context, _) {
-        const tabs = ['Timer', 'Rituals', 'Study', 'Desk'];
+        const tabs = ['Timer', 'Audio', 'Rituals', 'Study', 'Desk'];
         final rawSub = los.activeSubtabFor(DotaroWorld.focus);
         final active = tabs.contains(rawSub) ? rawSub : 'Timer';
 
@@ -43,10 +44,11 @@ class FocusWorldScreen extends StatelessWidget {
             ),
             Expanded(
               child: switch (active) {
+                'Audio' => _FocusAudioStudioTab(controller: controller),
                 'Rituals' => _ChainedRitualsTab(controller: controller),
                 'Study' => _StudyFlashcardsTab(controller: controller),
                 'Desk' => _ObsidianDeskClockTab(controller: controller),
-                _ => _FocusTimerAndMixerTab(controller: controller),
+                _ => _FocusTimerTab(controller: controller),
               },
             ),
           ],
@@ -56,106 +58,172 @@ class FocusWorldScreen extends StatelessWidget {
   }
 }
 
-class _FocusTimerAndMixerTab extends StatefulWidget {
-  const _FocusTimerAndMixerTab({required this.controller});
+class _FocusTimerTab extends StatelessWidget {
+  const _FocusTimerTab({required this.controller});
   final TempoController controller;
 
   @override
-  State<_FocusTimerAndMixerTab> createState() => _FocusTimerAndMixerTabState();
+  Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
+    final audio = FocusAudioService.instance;
+    return Column(
+      children: [
+        // Compact 1-tap Song Player & 24/7 Radio shortcut pill (zero conflicting mixer!)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+          child: ListenableBuilder(
+            listenable: audio,
+            builder: (context, _) {
+              final radioName =
+                  audio.isPlaying ? audio.activeStation?.name : null;
+              final ambient = controller.focusSoundscape;
+              final statusLabel = radioName != null
+                  ? 'Playing · $radioName'
+                  : (ambient != FocusSoundscape.off
+                      ? 'Ambient · ${ambient.label}'
+                      : 'Song Player · 24/7 Radio · Links');
+              return ClayCard(
+                borderRadius: 20,
+                elevation: 0.45,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                onTap: () {
+                  SoundHaptics.tap();
+                  controller.lifeOs.setSubtab(DotaroWorld.focus, 'Audio');
+                },
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.music,
+                      size: 15,
+                      color: radioName != null || ambient != FocusSoundscape.off
+                          ? p.routine
+                          : p.schedule,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontSize: 12.5,
+                            ),
+                      ),
+                    ),
+                    Text(
+                      'Audio',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: p.schedule,
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(LucideIcons.chevronRight,
+                        size: 14, color: p.schedule),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        Expanded(
+          child: FocusScreen(
+            controller: controller,
+            embeddedInShell: true,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
-class _FocusTimerAndMixerTabState extends State<_FocusTimerAndMixerTab> {
-  bool _showMixer = false;
+/// Dedicated Top-Level Focus Song Player & Sound Studio (`Ambient` · `24/7 Radio` · `My Links`)
+/// with unified Multi-Layer Ambient Sliders synced 100% with TempoController!
+class _FocusAudioStudioTab extends StatelessWidget {
+  const _FocusAudioStudioTab({required this.controller});
+  final TempoController controller;
 
-  void _applyMixerToEngine() {
-    final los = widget.controller.lifeOs;
+  void _syncMixerToController() {
+    final los = controller.lifeOs;
     final rain = los.mixerRain;
     final brown = los.mixerBrown;
     final drone = los.mixerDrone;
     final peak = [rain, brown, drone].reduce((a, b) => a > b ? a : b);
     if (peak <= 0.04) {
-      AmbientSoundService.stop();
+      controller.setFocusSoundscape(FocusSoundscape.off);
       return;
     }
     final mode = rain >= brown && rain >= drone
         ? FocusSoundscape.rain
         : (brown >= drone ? FocusSoundscape.brown : FocusSoundscape.drone);
+    controller.setFocusSoundscape(mode);
     AmbientSoundService.setSoundscape(mode, playing: true, volume: peak);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
-    final los = widget.controller.lifeOs;
+    final los = controller.lifeOs;
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
           child: ClayCard(
-            borderRadius: 20,
+            borderRadius: 22,
             elevation: 0.45,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            onTap: () => setState(() => _showMixer = !_showMixer),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
                     Icon(LucideIcons.slidersHorizontal,
-                        size: 15, color: p.schedule),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Multi-Layer Ambient Sound Mixer',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ),
-                    Icon(
-                      _showMixer
-                          ? LucideIcons.chevronUp
-                          : LucideIcons.chevronDown,
-                      size: 16,
-                      color: p.textMuted,
+                        size: 14, color: p.schedule),
+                    const SizedBox(width: 7),
+                    Text(
+                      'Ambient Intensity Mixer',
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
                   ],
                 ),
-                if (_showMixer) ...[
-                  const SizedBox(height: 8),
-                  _MixerRow(
-                    label: 'Soft Rain',
-                    value: los.mixerRain,
-                    color: const Color(0xFF249BB3),
-                    onChanged: (v) {
-                      los.setMixerLevels(rain: v);
-                      _applyMixerToEngine();
-                    },
-                  ),
-                  _MixerRow(
-                    label: 'Warm Brown',
-                    value: los.mixerBrown,
-                    color: p.warning,
-                    onChanged: (v) {
-                      los.setMixerLevels(brown: v);
-                      _applyMixerToEngine();
-                    },
-                  ),
-                  _MixerRow(
-                    label: 'Ceramic Drone',
-                    value: los.mixerDrone,
-                    color: p.schedule,
-                    onChanged: (v) {
-                      los.setMixerLevels(drone: v);
-                      _applyMixerToEngine();
-                    },
-                  ),
-                ],
+                const SizedBox(height: 4),
+                _MixerRow(
+                  label: 'Soft Rain',
+                  value: los.mixerRain,
+                  color: const Color(0xFF249BB3),
+                  onChanged: (v) {
+                    los.setMixerLevels(rain: v);
+                    _syncMixerToController();
+                  },
+                ),
+                _MixerRow(
+                  label: 'Warm Brown',
+                  value: los.mixerBrown,
+                  color: p.warning,
+                  onChanged: (v) {
+                    los.setMixerLevels(brown: v);
+                    _syncMixerToController();
+                  },
+                ),
+                _MixerRow(
+                  label: 'Ceramic Drone',
+                  value: los.mixerDrone,
+                  color: p.schedule,
+                  onChanged: (v) {
+                    los.setMixerLevels(drone: v);
+                    _syncMixerToController();
+                  },
+                ),
               ],
             ),
           ),
         ),
         Expanded(
           child: FocusScreen(
-            controller: widget.controller,
+            controller: controller,
             embeddedInShell: true,
+            audioOnly: true,
           ),
         ),
       ],
@@ -211,10 +279,13 @@ class _ChainedRitualsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     final los = controller.lifeOs;
-    final active = los.activeRitual;
-    final step = los.currentRitualStep;
+    return ValueListenableBuilder<int>(
+      valueListenable: los.liveTickNotifier,
+      builder: (context, _, _) {
+        final active = los.activeRitual;
+        final step = los.currentRitualStep;
 
-    return ListView(
+        return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 128),
       children: [
         if (active != null && step != null) ...[
@@ -379,6 +450,8 @@ class _ChainedRitualsTab extends StatelessWidget {
           ),
       ],
     );
+      },
+    );
   }
 
   void _showCreateRitualDialog(BuildContext context) {
@@ -388,6 +461,7 @@ class _ChainedRitualsTab extends StatelessWidget {
     );
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Chained Ritual'),
         content: Column(

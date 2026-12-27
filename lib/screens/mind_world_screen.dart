@@ -515,6 +515,7 @@ class _MoodJournalTabState extends State<_MoodJournalTab> {
   }
 }
 
+/// GPU-accelerated 364-day ceramic mosaic (1 CustomPainter instead of 728+ widgets!)
 class _YearInBeadsGrid extends StatelessWidget {
   const _YearInBeadsGrid({required this.entries});
   final List<JournalEntry> entries;
@@ -524,47 +525,58 @@ class _YearInBeadsGrid extends StatelessWidget {
     final p = TempoPalette.of(context);
     final byKey = {for (final e in entries) e.dateKey: e};
     final now = DateTime.now();
-    // Show last 168 days (24 weeks × 7 days) cleanly scrollable horizontally to 365 days
     const totalDays = 364;
     const totalCols = 52;
     final start = DateTime(now.year, now.month, now.day)
         .subtract(const Duration(days: totalDays - 1));
 
+    final colors = List<Color>.generate(totalDays, (idx) {
+      final day = start.add(Duration(days: idx));
+      final entry = byKey[RepeatEngine.dateKey(day)];
+      return entry != null ? Color(entry.mood.colorHex) : p.clayWell;
+    });
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       reverse: true,
-      child: Row(
-        children: List.generate(totalCols, (col) {
-          return Padding(
-            padding: const EdgeInsets.only(right: 3),
-            child: Column(
-              children: List.generate(7, (row) {
-                final day = start.add(Duration(days: col * 7 + row));
-                final key = RepeatEngine.dateKey(day);
-                final entry = byKey[key];
-                final colr = entry != null
-                    ? Color(entry.mood.colorHex)
-                    : p.clayWell;
-                return Tooltip(
-                  message: entry != null
-                      ? '${DateFormat('d MMM').format(day)} · ${entry.mood.label}'
-                      : DateFormat('d MMM').format(day),
-                  child: Container(
-                    width: 11,
-                    height: 11,
-                    margin: const EdgeInsets.only(bottom: 3),
-                    decoration: BoxDecoration(
-                      color: colr,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                );
-              }),
-            ),
-          );
-        }),
+      child: RepaintBoundary(
+        child: CustomPaint(
+          size: const Size(totalCols * 14.0, 7 * 14.0),
+          painter: _YearInBeadsPainter(colors: colors),
+        ),
       ),
     );
+  }
+}
+
+class _YearInBeadsPainter extends CustomPainter {
+  const _YearInBeadsPainter({required this.colors});
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (var col = 0; col < 52; col++) {
+      for (var row = 0; row < 7; row++) {
+        final idx = col * 7 + row;
+        if (idx >= colors.length) continue;
+        paint.color = colors[idx];
+        canvas.drawCircle(
+          Offset(col * 14.0 + 5.5, row * 14.0 + 5.5),
+          5.2,
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _YearInBeadsPainter oldDelegate) {
+    if (oldDelegate.colors.length != colors.length) return true;
+    for (var i = 0; i < colors.length; i++) {
+      if (oldDelegate.colors[i] != colors[i]) return true;
+    }
+    return false;
   }
 }
 
@@ -679,7 +691,7 @@ class _CalmRoomTabState extends State<_CalmRoomTab> {
       if (_dissolveProgress >= 1.0) {
         t.cancel();
         SoundHaptics.checkDone();
-        widget.controller.lifeOs.awardClay(6);
+        widget.controller.lifeOs.awardClayAndPersist(6);
         setState(() {
           _worryCtrl.clear();
           _dissolveProgress = 0.0;
@@ -1432,6 +1444,7 @@ class _KilnSanctuaryTab extends StatelessWidget {
     final costCtrl = TextEditingController(text: '40');
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Personal Reward'),
         content: Column(

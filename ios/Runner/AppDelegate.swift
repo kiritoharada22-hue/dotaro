@@ -26,9 +26,20 @@ import WidgetKit
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if url.scheme?.lowercased() == "dotaro", let host = url.host, !host.isEmpty {
+      DotaroSharedStore.setPendingDeepLink(host)
+    }
+    return super.application(app, open: url, options: options)
+  }
+
   /// Automatically elevates EVERY delivered Dotaro notification (Schedules,
   /// Deadlines, Bill Due Alerts, Birthdays, Hydration, Bedtime) straight into
-  /// the iPhone Dynamic Island & Lock Screen Live Activity!
+  /// the iPhone Dynamic Island & Lock Screen Live Activity when enabled!
   @available(iOS 10.0, *)
   override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
@@ -36,7 +47,9 @@ import WidgetKit
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     let content = notification.request.content
-    presentNotificationOnDynamicIsland(title: content.title, body: content.body)
+    if DotaroSharedStore.loadSnapshot().safeDynamicIslandAlerts {
+      presentNotificationOnDynamicIsland(title: content.title, body: content.body)
+    }
     if #available(iOS 14.0, *) {
       completionHandler([.banner, .list, .sound, .badge])
     } else {
@@ -231,6 +244,9 @@ import WidgetKit
       }
       if let sleepAction = DotaroSharedStore.drainSleepCheckAction() {
         payload["sleepCheckAction"] = sleepAction
+      }
+      if let deepLink = DotaroSharedStore.drainPendingDeepLink() {
+        payload["deepLink"] = deepLink
       }
       result(payload)
       return

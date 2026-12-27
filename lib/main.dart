@@ -385,14 +385,29 @@ class _TempoHomeShellState extends State<TempoHomeShell>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _openItemSub = widget.controller.openItemStream.listen(_openItemFromNotif);
+    widget.controller.addListener(_checkFocusNotice);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = widget.controller.consumePendingLaunchItemId();
       if (pending != null) _openItemFromNotif(pending);
     });
   }
 
+  void _checkFocusNotice() {
+    final notice = widget.controller.consumeFocusNotice();
+    if (notice != null && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(notice)),
+          );
+        }
+      });
+    }
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_checkFocusNotice);
     WidgetsBinding.instance.removeObserver(this);
     _openItemSub?.cancel();
     _restoreDockTimer?.cancel();
@@ -485,30 +500,16 @@ class _TempoHomeShellState extends State<TempoHomeShell>
     final p = TempoPalette.of(context);
     final los = widget.controller.lifeOs;
 
-    return ListenableBuilder(
-      listenable: Listenable.merge([widget.controller, los]),
-      builder: (context, _) {
-        final focusNotice = widget.controller.consumeFocusNotice();
-        if (focusNotice != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(focusNotice)),
-              );
-            }
-          });
-        }
-
-        final activeWorld = los.activeWorld;
-        final hasLiveSession = los.activeIdleSession != null ||
-            los.runActive ||
-            los.hasActiveGymRest ||
-            los.activeRitual != null ||
-            widget.controller.focusHasActiveSession;
-
-        return Scaffold(
-          body: AmbientMeshBackground(
-            livingSky: los.prefs.livingSkyEnabled,
+    // Scoped shell rebuild: ONLY rebuilds on world switches or Living Sky toggle,
+    // NEVER on 1-second timer ticks!
+    return ValueListenableBuilder<DotaroWorld>(
+      valueListenable: los.activeWorldNotifier,
+      builder: (context, activeWorld, _) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: los.livingSkyNotifier,
+          builder: (context, livingSky, _) => Scaffold(
+            body: AmbientMeshBackground(
+              livingSky: livingSky,
             child: Stack(
               children: [
                 // 1. Active World Content
@@ -580,20 +581,36 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                     ),
                   ),
 
-                // 4. Unified Floating Live Session Mini-Pill (GPS Run / Gym Rest / Ritual / Focus)
-                if (hasLiveSession && !_crescentOpen)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 84,
-                    child: SafeArea(
-                      top: false,
-                      child: Center(
-                        child: _UnifiedLiveSessionPill(
-                          controller: widget.controller,
+                // 4. Independently-listening Live Session Mini-Pill (ticks 1s with 0 shell rebuilds!)
+                if (!_crescentOpen)
+                  ListenableBuilder(
+                    listenable: Listenable.merge([
+                      widget.controller,
+                      widget.controller.focusTickNotifier,
+                      los,
+                      los.liveTickNotifier,
+                    ]),
+                    builder: (context, _) {
+                      final hasLiveSession = los.activeIdleSession != null ||
+                          los.runActive ||
+                          los.hasActiveGymRest ||
+                          los.activeRitual != null ||
+                          widget.controller.focusHasActiveSession;
+                      if (!hasLiveSession) return const SizedBox.shrink();
+                      return Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 84,
+                        child: SafeArea(
+                          top: false,
+                          child: Center(
+                            child: _UnifiedLiveSessionPill(
+                              controller: widget.controller,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
 
                 // 5. Signature Liquid-Bend Zen Pill -> Frosted Liquid-Glass Crescent
@@ -631,7 +648,8 @@ class _TempoHomeShellState extends State<TempoHomeShell>
               ],
             ),
           ),
-        );
+        ),
+      );
       },
     );
   }

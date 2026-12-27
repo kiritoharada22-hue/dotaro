@@ -28,8 +28,13 @@ class LifeOsController extends ChangeNotifier {
   bool get initialized => _initialized;
 
   // Navigation state shared across all worlds so Glance Strip deep-links work
-  DotaroWorld _activeWorld = DotaroWorld.today;
-  DotaroWorld get activeWorld => _activeWorld;
+  // Dedicated notifiers avoid rebuilding the entire 6-world shell on 1s timer ticks!
+  final ValueNotifier<DotaroWorld> activeWorldNotifier =
+      ValueNotifier<DotaroWorld>(DotaroWorld.today);
+  final ValueNotifier<int> liveTickNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<bool> livingSkyNotifier = ValueNotifier<bool>(true);
+
+  DotaroWorld get activeWorld => activeWorldNotifier.value;
 
   final Map<DotaroWorld, String> _activeSubtabs = {
     DotaroWorld.today: 'Flow',
@@ -43,11 +48,14 @@ class LifeOsController extends ChangeNotifier {
   String activeSubtabFor(DotaroWorld w) => _activeSubtabs[w] ?? '';
 
   void navigateTo(DotaroWorld world, {String? subtab}) {
-    _activeWorld = world;
+    final changedWorld = activeWorldNotifier.value != world;
+    activeWorldNotifier.value = world;
     if (subtab != null && subtab.isNotEmpty) {
       _activeSubtabs[world] = subtab;
     }
-    notifyListeners();
+    if (changedWorld || (subtab != null && subtab.isNotEmpty)) {
+      notifyListeners();
+    }
   }
 
   void setSubtab(DotaroWorld world, String subtab) {
@@ -596,6 +604,7 @@ class LifeOsController extends ChangeNotifier {
   void _loadFromJsonMap(Map<String, dynamic> m) {
     if (m['prefs'] is Map) {
       _prefs = LifeOsPreferences.fromJson(Map<String, dynamic>.from(m['prefs'] as Map));
+      livingSkyNotifier.value = _prefs.livingSkyEnabled;
     }
     _blueprints = _readList(m['blueprints'], DayBlueprint.fromJson);
     _goals = _readList(m['goals'], LifeGoal.fromJson);
@@ -637,7 +646,7 @@ class LifeOsController extends ChangeNotifier {
     _cleanStreaks = _readList(m['cleanStreaks'], CleanStreakModel.fromJson);
     _journalEntries = _readList(m['journalEntries'], JournalEntry.fromJson);
     _gratitudeJar = _readList(m['gratitudeJar'], GratitudeEntry.fromJson);
-    _clayDrops = (m['clayDrops'] as num?)?.toInt() ?? 120;
+    _clayDrops = (m['clayDrops'] as num?)?.toInt() ?? 0;
     _unlockedKilnIds = (m['unlockedKilnIds'] as List<dynamic>? ?? ['terracotta_vase'])
         .map((e) => e.toString())
         .toList();
@@ -671,6 +680,7 @@ class LifeOsController extends ChangeNotifier {
 
   Future<void> updatePrefs(LifeOsPreferences next) async {
     _prefs = next;
+    livingSkyNotifier.value = next.livingSkyEnabled;
     notifyListeners();
     await _persist();
   }
@@ -920,6 +930,15 @@ class LifeOsController extends ChangeNotifier {
     _clayDrops += drops;
   }
 
+  /// Awards Clay Drops, immediately updates UI, and persists to storage
+  /// (use from standalone interactive modules like HIIT & Worry Dissolver).
+  Future<void> awardClayAndPersist(int drops) async {
+    if (drops <= 0) return;
+    _clayDrops += drops;
+    notifyListeners();
+    await _persist();
+  }
+
   // Matrix override
   Future<void> setMatrixQuadrant(String itemId, String quadrant) async {
     _matrixQuadrants = {..._matrixQuadrants, itemId: quadrant};
@@ -1056,7 +1075,7 @@ class LifeOsController extends ChangeNotifier {
       if (!_ritualRunning || _activeRitual == null) return;
       if (_ritualStepRemainingSec > 1) {
         _ritualStepRemainingSec--;
-        notifyListeners();
+        liveTickNotifier.value++;
       } else {
         advanceRitualStep();
       }
@@ -1211,7 +1230,7 @@ class LifeOsController extends ChangeNotifier {
         .toList();
     _gymElapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _gymElapsedSec++;
-      notifyListeners();
+      liveTickNotifier.value++;
     });
     notifyListeners();
   }
@@ -1287,7 +1306,7 @@ class LifeOsController extends ChangeNotifier {
     _gymRestTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_gymRestRemainingSec > 1) {
         _gymRestRemainingSec--;
-        notifyListeners();
+        liveTickNotifier.value++;
       } else {
         stopGymRestTimer();
         SoundHaptics.celebrate();
@@ -1469,7 +1488,6 @@ class LifeOsController extends ChangeNotifier {
       if (!_runActive || _runPaused) return;
       _runElapsedSec++;
       if (_runIsDemo && _demoTrack.length >= 2) {
-        // Advance smoothly along guide route (~120m per demo second for visual joy!)
         _demoTrackIdx = (_demoTrackIdx + 1) % _demoTrack.length;
         final nextPt = _demoTrack[_demoTrackIdx];
         _appendRunPoint(nextPt);
@@ -1477,7 +1495,7 @@ class LifeOsController extends ChangeNotifier {
       if (_runElapsedSec % 5 == 0) {
         _syncRunDynamicIsland();
       }
-      notifyListeners();
+      liveTickNotifier.value++;
     });
     notifyListeners();
   }
@@ -1760,6 +1778,7 @@ class LifeOsController extends ChangeNotifier {
   Future<void> startSleepCheckIn({
     int? graceSeconds,
     bool startImmediatelyConfirmed = false,
+    bool autoArmed = false,
     DateTime? startedAt,
   }) async {
     final now = startedAt ?? DateTime.now();
@@ -1775,6 +1794,7 @@ class LifeOsController extends ChangeNotifier {
       startedAt: now,
       checkExpiresAt: expires,
       confirmed: startImmediatelyConfirmed,
+      autoArmed: autoArmed,
       accentHex: 0xFF6661E8,
     );
 
@@ -1919,13 +1939,16 @@ class LifeOsController extends ChangeNotifier {
         _autoSleepConfig.enabled &&
         _autoSleepConfig.isInsideSleepWindow(now)) {
       // Automatically arm Dynamic Island "Are you sleeping?" check-in!
-      await startSleepCheckIn(startedAt: now);
+      // Marked autoArmed=true so returning within the grace window auto-cancels!
+      await startSleepCheckIn(startedAt: now, autoArmed: true);
       return;
     }
     await _persist();
   }
 
   /// Called when user picks up phone & returns to Dotaro.
+  /// - If an auto-armed check-in hasn't expired yet -> user is clearly awake,
+  ///   so auto-cancel cleanly with ZERO annoying false sleep prompt!
   /// - If "Are you sleeping?" countdown expired with no Cancel -> auto-confirms!
   /// - If confirmed sleep ran >= minAutoLogMinutes -> auto-logs full night & welcomes wake!
   /// - Even if iOS killed the app overnight -> unattended gap >= minAutoLogMinutes inside
@@ -1935,6 +1958,16 @@ class LifeOsController extends ChangeNotifier {
     final active = _activeIdleSession;
 
     if (active != null) {
+      // Quick app-switch / short lock before grace expiry -> user is awake!
+      if (active.autoArmed &&
+          !active.confirmed &&
+          active.checkExpiresAt != null &&
+          now.isBefore(active.checkExpiresAt!)) {
+        await cancelActiveIdleSession();
+        _lastActiveAt = now;
+        return;
+      }
+
       var confirmed = active.confirmed;
       if (!confirmed &&
           active.checkExpiresAt != null &&
@@ -2010,7 +2043,7 @@ class LifeOsController extends ChangeNotifier {
         confirmActiveIdleSession();
         return;
       }
-      notifyListeners();
+      liveTickNotifier.value++;
     });
   }
 
@@ -2372,7 +2405,7 @@ class LifeOsController extends ChangeNotifier {
     _readingSessionSec = 0;
     _readingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _readingSessionSec++;
-      notifyListeners();
+      liveTickNotifier.value++;
     });
     notifyListeners();
   }
@@ -2491,6 +2524,7 @@ class LifeOsController extends ChangeNotifier {
       'nextBillSummary': nextBillSummary,
       'unpaidBillsCount': unpaidBillsSorted.length,
       'lastSleepLabel': lastSleepLabel,
+      'dynamicIslandForAllAlerts': _prefs.dynamicIslandForAllAlerts,
     };
   }
 
@@ -2734,7 +2768,41 @@ class LifeOsController extends ChangeNotifier {
       await confirmActiveIdleSession();
       changed = true;
     }
+    final deepLink = (actions['deepLink'] as String?)?.toLowerCase().trim();
+    if (deepLink != null && deepLink.isNotEmpty) {
+      routeDeepLink(deepLink);
+      changed = true;
+    }
     if (changed) notifyListeners();
+  }
+
+  /// Routes iOS Home Widget & Dynamic Island `dotaro://` taps directly to
+  /// their exact World & Subtab!
+  void routeDeepLink(String host) {
+    switch (host) {
+      case 'today' || 'pinned' || 'alert':
+        navigateTo(DotaroWorld.today, subtab: 'Flow');
+      case 'plan':
+        navigateTo(DotaroWorld.plan, subtab: 'Calendar');
+      case 'focus':
+        navigateTo(DotaroWorld.focus, subtab: 'Timer');
+      case 'audio' || 'music':
+        navigateTo(DotaroWorld.focus, subtab: 'Audio');
+      case 'routine':
+        navigateTo(DotaroWorld.focus, subtab: 'Rituals');
+      case 'life' || 'fuel':
+        navigateTo(DotaroWorld.life, subtab: 'Fuel');
+      case 'fitness' || 'run' || 'gym_rest':
+        navigateTo(DotaroWorld.life, subtab: 'Fitness');
+      case 'rest' || 'sleep_check' || 'sleep_active':
+        navigateTo(DotaroWorld.life, subtab: 'Rest');
+      case 'mind':
+        navigateTo(DotaroWorld.mind, subtab: 'Journal');
+      case 'vault' || 'bill' || 'money':
+        navigateTo(DotaroWorld.vault, subtab: 'Money');
+      default:
+        break;
+    }
   }
 
   @override
@@ -2746,6 +2814,9 @@ class LifeOsController extends ChangeNotifier {
     _readingTimer?.cancel();
     _idleSessionTicker?.cancel();
     _gpsSub?.cancel();
+    activeWorldNotifier.dispose();
+    liveTickNotifier.dispose();
+    livingSkyNotifier.dispose();
     super.dispose();
   }
 }

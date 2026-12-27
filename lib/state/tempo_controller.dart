@@ -356,6 +356,10 @@ class TempoController extends ChangeNotifier {
     }
   }
 
+  /// Dedicated 1-second focus tick notifier so active Pomodoro timers never
+  /// trigger full-shell rebuilds across unrelated worlds!
+  final ValueNotifier<int> focusTickNotifier = ValueNotifier<int>(0);
+
   void _ensureFocusTickerRunning() {
     _focusTicker?.cancel();
     _focusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -366,7 +370,7 @@ class TempoController extends ChangeNotifier {
         if (settings.hapticPulseEnabled && elapsed > 0 && elapsed % 1500 == 0) {
           SoundHaptics.tap();
         }
-        notifyListeners();
+        focusTickNotifier.value++;
         return;
       }
       if (_focusEndsAt == null) return;
@@ -388,7 +392,7 @@ class TempoController extends ChangeNotifier {
       if (!DateTime.now().isBefore(_focusEndsAt!)) {
         completeFocusNow();
       } else {
-        notifyListeners();
+        focusTickNotifier.value++;
       }
     });
   }
@@ -777,6 +781,7 @@ class TempoController extends ChangeNotifier {
     _compSub?.cancel();
     _tplSub?.cancel();
     _focusSub?.cancel();
+    focusTickNotifier.dispose();
     _openItemController.close();
     settingsListenable.dispose();
     super.dispose();

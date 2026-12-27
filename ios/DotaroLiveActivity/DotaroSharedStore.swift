@@ -56,6 +56,7 @@ public struct DotaroWidgetSnapshot: Codable, Hashable {
   public var nextBillSummary: String?
   public var unpaidBillsCount: Int?
   public var lastSleepLabel: String?
+  public var dynamicIslandForAllAlerts: Bool?
 
   public var safeWaterMl: Int { waterMl ?? 0 }
   public var safeWaterGoalMl: Int { max(500, waterGoalMl ?? 2200) }
@@ -80,6 +81,7 @@ public struct DotaroWidgetSnapshot: Codable, Hashable {
   public var safeNextBillSummary: String { nextBillSummary ?? "All bills clear" }
   public var safeUnpaidBillsCount: Int { unpaidBillsCount ?? 0 }
   public var safeLastSleepLabel: String { lastSleepLabel ?? "Auto-Sleep armed" }
+  public var safeDynamicIslandAlerts: Bool { dynamicIslandForAllAlerts ?? true }
 
   public static let placeholder = DotaroWidgetSnapshot(
     dateLabel: "Today",
@@ -118,7 +120,8 @@ public struct DotaroWidgetSnapshot: Codable, Hashable {
     nextBirthdaySummary: "Circle up to date",
     nextBillSummary: "All bills clear",
     unpaidBillsCount: 0,
-    lastSleepLabel: "Auto-Sleep armed"
+    lastSleepLabel: "Auto-Sleep armed",
+    dynamicIslandForAllAlerts: true
   )
 }
 
@@ -137,6 +140,7 @@ public enum DotaroSharedStore {
   private static let pendingMoodKey = "dotaro_pending_mood_v3"
   private static let pendingStartRunKey = "dotaro_pending_start_run_v3"
   private static let pendingSleepCheckActionKey = "dotaro_pending_sleep_check_action_v3"
+  private static let pendingDeepLinkKey = "dotaro_pending_deep_link_v3"
 
   public static func resolveAppGroupId() -> String {
     if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
@@ -359,6 +363,22 @@ public enum DotaroSharedStore {
     let val = defaults.string(forKey: pendingSleepCheckActionKey)
     if val != nil {
       defaults.removeObject(forKey: pendingSleepCheckActionKey)
+      defaults.synchronize()
+    }
+    return val
+  }
+
+  public static func setPendingDeepLink(_ route: String) {
+    guard let defaults = sharedDefaults(), !route.isEmpty else { return }
+    defaults.set(route, forKey: pendingDeepLinkKey)
+    defaults.synchronize()
+  }
+
+  public static func drainPendingDeepLink() -> String? {
+    guard let defaults = sharedDefaults() else { return nil }
+    let val = defaults.string(forKey: pendingDeepLinkKey)
+    if val != nil {
+      defaults.removeObject(forKey: pendingDeepLinkKey)
       defaults.synchronize()
     }
     return val

@@ -30,11 +30,13 @@ class FocusScreen extends StatefulWidget {
     required this.controller,
     this.linkedItem,
     this.embeddedInShell = false,
+    this.audioOnly = false,
   });
 
   final TempoController controller;
   final TempoItemModel? linkedItem;
   final bool embeddedInShell;
+  final bool audioOnly;
 
   @override
   State<FocusScreen> createState() => _FocusScreenState();
@@ -220,7 +222,11 @@ class _FocusScreenState extends State<FocusScreen> {
     final p = TempoPalette.of(context);
 
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.controller, _audio]),
+      listenable: Listenable.merge([
+        widget.controller,
+        widget.controller.focusTickNotifier,
+        _audio,
+      ]),
       builder: (context, _) {
         final ctrl = widget.controller;
         final isBreak = ctrl.focusIsBreak;
@@ -232,6 +238,16 @@ class _FocusScreenState extends State<FocusScreen> {
         final accent = isBreak
             ? p.routine
             : (isFlow ? p.schedule : p.deadline);
+
+        // Dedicated top-level Focus -> Audio tab: full Song Player immediately above the fold!
+        if (widget.audioOnly) {
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 136),
+            children: [
+              _buildSoundtrackConsole(context, p, ctrl, accent),
+            ],
+          );
+        }
 
         final dialMinutes = (totalSecs / 60).round().clamp(5, 90);
         final progressRatio = isFlow

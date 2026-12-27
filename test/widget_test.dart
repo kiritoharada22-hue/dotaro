@@ -1222,14 +1222,15 @@ void main() {
       expect(los.bills.first.dueDate.year, 2027);
       expect(los.bills.first.paid, isFalse);
 
-      // 5. Auto-Sleep Dynamic Island check-in: silence auto-confirms & logs full wake duration!
+      // 5. Auto-Sleep Dynamic Island check-in: quick unlock auto-cancels; silence auto-confirms!
       final bedtime = DateTime(2026, 12, 27, 23, 0);
       await los.onAppPaused(bedtime);
       expect(los.activeIdleSession, isNotNull);
       expect(los.activeIdleSession!.confirmed, isFalse);
+      expect(los.activeIdleSession!.autoArmed, isTrue);
 
-      // If user taps "I'm Awake", sleep check cancels cleanly with 0 logged!
-      await los.cancelActiveIdleSession();
+      // Returning 2 minutes later (before 15m grace expires) auto-cancels false alarm!
+      await los.reconcileIdleSessionOnResume(bedtime.add(const Duration(minutes: 2)));
       expect(los.activeIdleSession, isNull);
       expect(los.sleepLogs, isEmpty);
 
@@ -1240,6 +1241,21 @@ void main() {
       expect(los.sleepLogs.length, 1);
       expect(los.sleepLogs.first.autoDetected, isTrue);
       expect(los.sleepLogs.first.hours, closeTo(7.75, 0.05));
+
+      // Verify persisted awardClayAndPersist + Deep Link routing for Widgets & Dynamic Island
+      final beforeClay = los.clayDrops;
+      await los.awardClayAndPersist(15);
+      expect(los.clayDrops, beforeClay + 15);
+
+      los.routeDeepLink('audio');
+      expect(los.activeWorld.key, 'focus');
+      expect(los.activeSubtabFor(los.activeWorld), 'Audio');
+      los.routeDeepLink('bill');
+      expect(los.activeWorld.key, 'vault');
+      expect(los.activeSubtabFor(los.activeWorld), 'Money');
+      los.routeDeepLink('sleep_check');
+      expect(los.activeWorld.key, 'life');
+      expect(los.activeSubtabFor(los.activeWorld), 'Rest');
 
       // 6. Custom Auto-Confirm Tracker ("Power Nap")
       await los.addCustomIdleTracker(
@@ -1342,6 +1358,10 @@ void main() {
       final appDelegateSwift = File('ios/Runner/AppDelegate.swift').readAsStringSync();
       expect(appDelegateSwift, contains('willPresent notification'));
       expect(appDelegateSwift, contains('presentNotificationOnDynamicIsland'));
+      expect(appDelegateSwift, contains('safeDynamicIslandAlerts'));
+
+      final sceneDelegateSwift = File('ios/Runner/SceneDelegate.swift').readAsStringSync();
+      expect(sceneDelegateSwift, contains('setPendingDeepLink'));
 
       final bundleSwift = File('ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift').readAsStringSync();
       expect(bundleSwift, contains('gym_rest'));

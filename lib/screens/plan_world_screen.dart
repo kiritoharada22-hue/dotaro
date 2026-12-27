@@ -642,6 +642,7 @@ class _GoalsAndWheelTab extends StatelessWidget {
     var daysOut = 30;
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('New D-Day Countdown'),
@@ -699,6 +700,7 @@ class _GoalsAndWheelTab extends StatelessWidget {
     var pillar = LifePillar.work;
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('New Life Goal'),
@@ -898,6 +900,7 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
     var picked = swatches.first;
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('New Custom Tag'),

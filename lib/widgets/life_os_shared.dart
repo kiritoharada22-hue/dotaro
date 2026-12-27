@@ -327,11 +327,20 @@ class _AllToolsBentoSheetState extends State<AllToolsBentoSheet> {
       (
         world: DotaroWorld.focus,
         sub: 'Timer',
-        title: 'Focus Dial & Sound Mixer',
-        stat: 'Offline Mixer · 24/7 Radio · Links',
+        title: 'Focus Dial & Sprint',
+        stat: 'Pomodoro · Flowtime · Breath',
         icon: LucideIcons.target,
         color: p.warning,
-        tags: 'pomodoro focus dial sound rain brown radio spotify youtube',
+        tags: 'pomodoro focus dial flowtime sprint',
+      ),
+      (
+        world: DotaroWorld.focus,
+        sub: 'Audio',
+        title: 'Song Player & 24/7 Radio',
+        stat: 'Ambient · Radio · YouTube · Spotify',
+        icon: LucideIcons.music,
+        color: p.schedule,
+        tags: 'music song player audio radio spotify youtube soundcloud links ambient mixer lofi',
       ),
       (
         world: DotaroWorld.focus,

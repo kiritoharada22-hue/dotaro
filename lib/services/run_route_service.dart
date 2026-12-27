@@ -102,33 +102,52 @@ class RunRouteService {
 
     final results = await Future.wait(
       candidates.map((c) async {
-        var waypoints = _buildWaypoints(
-          startLat: startLat,
-          startLng: startLng,
-          targetKm: safeKm,
-          bearingDeg: c.bearingDeg,
-          outAndBack: c.outAndBack,
+        var bestOsrm = await _queryOsrmFootRoute(
+          _buildWaypoints(
+            startLat: startLat,
+            startLng: startLng,
+            targetKm: safeKm,
+            bearingDeg: c.bearingDeg,
+            outAndBack: c.outAndBack,
+          ),
         );
-        var osrm = await _queryOsrmFootRoute(waypoints);
-        // Smart 1-pass proportional scale refinement if street detour differs >12% from targetKm
-        if (osrm != null && osrm.distanceMeters > 200) {
-          final actualKm = osrm.distanceMeters / 1000.0;
-          final ratio = safeKm / actualKm;
-          if (ratio < 0.88 || ratio > 1.12) {
-            final tunedKm = (safeKm * ratio).clamp(0.6, 42.2);
-            waypoints = _buildWaypoints(
+        // Up to 2 fast proportional scale refinements (plus alternate bearing if
+        // river/highway forced a huge detour) so 5 km picks cluster near 4.6–5.4 km!
+        var tunedKm = safeKm;
+        var activeBearing = c.bearingDeg;
+        for (var attempt = 0; attempt < 2; attempt++) {
+          if (bestOsrm == null || bestOsrm.distanceMeters <= 200) break;
+          final actualKm = bestOsrm.distanceMeters / 1000.0;
+          final errFrac = (actualKm - safeKm).abs() / safeKm;
+          if (errFrac <= 0.10) break;
+
+          // If street topology caused >25% error on first pass, rotate bearing slightly
+          if (attempt == 1 && errFrac > 0.25) {
+            activeBearing = (c.bearingDeg + 52.0) % 360.0;
+            tunedKm = safeKm;
+          } else {
+            final ratio = (safeKm / actualKm).clamp(0.45, 2.2);
+            tunedKm = (tunedKm * ratio).clamp(0.5, 42.2);
+          }
+
+          final next = await _queryOsrmFootRoute(
+            _buildWaypoints(
               startLat: startLat,
               startLng: startLng,
               targetKm: tunedKm,
-              bearingDeg: c.bearingDeg,
+              bearingDeg: activeBearing,
               outAndBack: c.outAndBack,
-            );
-            final refined = await _queryOsrmFootRoute(waypoints);
-            if (refined != null && refined.points.length >= 4) {
-              osrm = refined;
+            ),
+          );
+          if (next != null && next.points.length >= 4) {
+            final nextErr = ((next.distanceMeters / 1000.0) - safeKm).abs();
+            final prevErr = ((bestOsrm.distanceMeters / 1000.0) - safeKm).abs();
+            if (nextErr < prevErr) {
+              bestOsrm = next;
             }
           }
         }
+        final osrm = bestOsrm;
         if (osrm != null && osrm.points.length >= 4) {
           final distKm = osrm.distanceMeters / 1000.0;
           final estMin = math.max(4, (distKm * paceMinPerKm).round());

@@ -1090,6 +1090,7 @@ class ActiveIdleSession {
     required this.startedAt,
     this.checkExpiresAt,
     this.confirmed = false,
+    this.autoArmed = false,
     this.accentHex = 0xFF6661E8,
   });
 
@@ -1099,12 +1100,14 @@ class ActiveIdleSession {
   final DateTime startedAt;
   final DateTime? checkExpiresAt;
   final bool confirmed;
+  final bool autoArmed;
   final int accentHex;
 
   bool get isSleep => trackerId == 'sleep';
 
   ActiveIdleSession copyWith({
     bool? confirmed,
+    bool? autoArmed,
     DateTime? checkExpiresAt,
     bool clearCheckExpires = false,
   }) =>
@@ -1116,6 +1119,7 @@ class ActiveIdleSession {
         checkExpiresAt:
             clearCheckExpires ? null : (checkExpiresAt ?? this.checkExpiresAt),
         confirmed: confirmed ?? this.confirmed,
+        autoArmed: autoArmed ?? this.autoArmed,
         accentHex: accentHex,
       );
 
@@ -1126,6 +1130,7 @@ class ActiveIdleSession {
         'startedAt': startedAt.toIso8601String(),
         'checkExpiresAt': checkExpiresAt?.toIso8601String(),
         'confirmed': confirmed,
+        'autoArmed': autoArmed,
         'accentHex': accentHex,
       };
 
@@ -1140,6 +1145,7 @@ class ActiveIdleSession {
             ? DateTime.tryParse(j['checkExpiresAt'] as String)
             : null,
         confirmed: j['confirmed'] as bool? ?? false,
+        autoArmed: j['autoArmed'] as bool? ?? false,
         accentHex: (j['accentHex'] as num?)?.toInt() ?? 0xFF6661E8,
       );
 }

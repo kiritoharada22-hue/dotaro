@@ -232,12 +232,13 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
           endDeg: 24,
         );
 
-        return Padding(
-          padding: EdgeInsets.only(bottom: math.max(0.0, bottomInset - 4)),
-          child: SizedBox(
-            width: stageW,
-            height: _stageH,
-            child: AnimatedBuilder(
+        return RepaintBoundary(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: math.max(0.0, bottomInset - 4)),
+            child: SizedBox(
+              width: stageW,
+              height: _stageH,
+              child: AnimatedBuilder(
               animation: Listenable.merge([_bendCtrl, _miniCtrl]),
               builder: (context, _) {
                 final t = _bendCtrl.value.clamp(-0.04, 1.12);
@@ -369,10 +370,14 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                         path: outerPath,
                                         shadowColor: shadowColor,
                                         elevation: 18,
+                                        signature: 'o_$stageW',
                                       ),
                                     ),
                                     ClipPath(
-                                      clipper: _FixedPathClipper(outerPath),
+                                      clipper: _FixedPathClipper(
+                                        outerPath,
+                                        'o_$stageW',
+                                      ),
                                       child: BackdropFilter(
                                         filter: ImageFilter.blur(
                                           sigmaX: 24,
@@ -388,6 +393,7 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                         rimPath: outerRimPath,
                                         borderColor: glassBorder,
                                         rimColor: glassRim,
+                                        signature: 'o_${stageW}_$isDark',
                                       ),
                                     ),
                                     // 6 World Interactive Nodes along the Crescent
@@ -421,10 +427,15 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                 path: innerPath,
                                 shadowColor: shadowColor,
                                 elevation: 14,
+                                signature:
+                                    'i_${t.toStringAsFixed(3)}_${miniT.toStringAsFixed(3)}_$stageW',
                               ),
                             ),
                             ClipPath(
-                              clipper: _FixedPathClipper(innerPath),
+                              clipper: _FixedPathClipper(
+                                innerPath,
+                                'i_${t.toStringAsFixed(3)}_${miniT.toStringAsFixed(3)}_$stageW',
+                              ),
                               child: BackdropFilter(
                                 filter: ImageFilter.blur(
                                   sigmaX: 24,
@@ -440,6 +451,8 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                 rimPath: innerRimPath,
                                 borderColor: glassBorder,
                                 rimColor: glassRim,
+                                signature:
+                                    'i_${t.toStringAsFixed(3)}_${miniT.toStringAsFixed(3)}_${stageW}_$isDark',
                               ),
                             ),
                           ],
@@ -555,7 +568,8 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
               },
             ),
           ),
-        );
+        ),
+      );
       },
     );
   }
@@ -675,14 +689,16 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
 }
 
 class _FixedPathClipper extends CustomClipper<Path> {
-  const _FixedPathClipper(this.path);
+  const _FixedPathClipper(this.path, this.signature);
   final Path path;
+  final String signature;
 
   @override
   Path getClip(Size size) => path;
 
   @override
-  bool shouldReclip(covariant _FixedPathClipper oldClipper) => true;
+  bool shouldReclip(covariant _FixedPathClipper oldClipper) =>
+      oldClipper.signature != signature;
 }
 
 class _GlassPathShadowPainter extends CustomPainter {
@@ -690,11 +706,13 @@ class _GlassPathShadowPainter extends CustomPainter {
     required this.path,
     required this.shadowColor,
     required this.elevation,
+    required this.signature,
   });
 
   final Path path;
   final Color shadowColor;
   final double elevation;
+  final String signature;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -712,7 +730,8 @@ class _GlassPathShadowPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _GlassPathShadowPainter old) => true;
+  bool shouldRepaint(covariant _GlassPathShadowPainter old) =>
+      old.signature != signature || old.shadowColor != shadowColor;
 }
 
 class _GlassPathBorderPainter extends CustomPainter {
@@ -721,12 +740,14 @@ class _GlassPathBorderPainter extends CustomPainter {
     required this.rimPath,
     required this.borderColor,
     required this.rimColor,
+    required this.signature,
   });
 
   final Path path;
   final Path rimPath;
   final Color borderColor;
   final Color rimColor;
+  final String signature;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -748,5 +769,8 @@ class _GlassPathBorderPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _GlassPathBorderPainter old) => true;
+  bool shouldRepaint(covariant _GlassPathBorderPainter old) =>
+      old.signature != signature ||
+      old.borderColor != borderColor ||
+      old.rimColor != rimColor;
 }
