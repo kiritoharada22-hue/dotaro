@@ -357,6 +357,9 @@ class ClaySculpture extends StatelessWidget {
             'assets/clay/$assetName',
             width: size,
             height: size,
+            cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
+                .round()
+                .clamp(64, 512),
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
             errorBuilder: (_, _, _) => Container(

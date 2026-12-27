@@ -262,6 +262,13 @@ class _DotaroOpeningMorphState extends State<DotaroOpeningMorph>
                                               'assets/clay/app_icon.png',
                                               width: startSize,
                                               height: startSize,
+                                              cacheWidth: (startSize *
+                                                      MediaQuery
+                                                          .devicePixelRatioOf(
+                                                        context,
+                                                      ))
+                                                  .round()
+                                                  .clamp(128, 512),
                                               fit: BoxFit.cover,
                                               filterQuality: FilterQuality.high,
                                             ),

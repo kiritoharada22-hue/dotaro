@@ -236,9 +236,14 @@ class ActiveMediaLinkPlayer extends StatelessWidget {
   }
 
   Future<void> _openExternal(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri != null) {
+    final trimmed = rawUrl.trim();
+    final normalized = trimmed.contains('://') ? trimmed : 'https://$trimmed';
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return;
+    try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // Keep non-fatal if target scheme/app is unavailable
     }
   }
 }

@@ -4,7 +4,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
@@ -13,26 +13,28 @@ import kotlin.random.Random
 
 /**
  * Native Android Focus Audio Engine:
- * 1. Offline generative Ambient soundscapes (`rain`, `brown`, `drone`) via AudioTrack.
- * 2. 24/7 Commercial-Free Focus Radio & Direct Stream / Local File player via MediaPlayer.
+ * 1. Offline generative Ambient soundscapes (`rain`, `brown`, `drone`) via AudioTrack,
+ *    using a monotonic generation token so rapid mode switches NEVER leak overlapping threads.
+ * 2. 24/7 Commercial-Free Focus Radio & Direct Stream / Local File player via MediaPlayer,
+ *    emitting true asynchronous prepared/error/paused states back to Flutter.
  */
 object DotaroAudioEngine {
-    private val ambientRunning = AtomicBoolean(false)
-    private var ambientThread: Thread? = null
+    private val ambientGeneration = AtomicLong(0L)
+    @Volatile private var activeAmbientMode: String? = null
     @Volatile private var ambientVolume: Float = 0.55f
-    @Volatile private var ambientMode: String = "rain"
 
     private var mediaPlayer: MediaPlayer? = null
+    private val streamGeneration = AtomicLong(0L)
     @Volatile private var streamVolume: Float = 0.72f
+    @Volatile var onStreamStateChanged: ((String) -> Unit)? = null
 
     fun startAmbient(mode: String, volume: Double) {
         ambientVolume = volume.toFloat().coerceIn(0f, 1f)
-        if (ambientRunning.get() && ambientMode == mode) {
+        if (activeAmbientMode == mode && ambientGeneration.get() > 0L) {
             return
         }
-        stopAmbient()
-        ambientMode = mode
-        ambientRunning.set(true)
+        val myGen = ambientGeneration.incrementAndGet()
+        activeAmbientMode = mode
 
         val thread = Thread {
             val sampleRate = 22050
@@ -61,7 +63,6 @@ object DotaroAudioEngine {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             } catch (_: Throwable) {
-                ambientRunning.set(false)
                 return@Thread
             }
 
@@ -77,12 +78,12 @@ object DotaroAudioEngine {
             val inc3 = twoPi * 220.0 / sampleRate
 
             try {
+                if (ambientGeneration.get() != myGen) return@Thread
                 track.play()
-                while (ambientRunning.get()) {
+                while (ambientGeneration.get() == myGen) {
                     val gain = (ambientVolume * 0.24f).coerceIn(0f, 0.35f)
-                    val m = ambientMode
                     for (i in samples.indices) {
-                        val s = when (m) {
+                        val s = when (mode) {
                             "drone" -> {
                                 val v = 0.45 * sin(p1) + 0.30 * sin(p2) + 0.20 * sin(p3)
                                 p1 = (p1 + inc1) % twoPi
@@ -105,6 +106,7 @@ object DotaroAudioEngine {
                             .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                             .toShort()
                     }
+                    if (ambientGeneration.get() != myGen) break
                     track.write(samples, 0, samples.size)
                 }
             } catch (_: Throwable) {
@@ -116,7 +118,6 @@ object DotaroAudioEngine {
             }
         }
         thread.isDaemon = true
-        ambientThread = thread
         thread.start()
     }
 
@@ -125,12 +126,13 @@ object DotaroAudioEngine {
     }
 
     fun stopAmbient() {
-        ambientRunning.set(false)
-        ambientThread = null
+        ambientGeneration.incrementAndGet()
+        activeAmbientMode = null
     }
 
     fun playStream(url: String, volume: Double): Boolean {
         stopStream()
+        val myGen = streamGeneration.incrementAndGet()
         streamVolume = volume.toFloat().coerceIn(0f, 1f)
         return try {
             val mp = MediaPlayer().apply {
@@ -142,13 +144,37 @@ object DotaroAudioEngine {
                 )
                 setDataSource(url)
                 setVolume(streamVolume, streamVolume)
-                setOnPreparedListener { it.start() }
-                setOnErrorListener { _, _, _ -> true }
+                setOnPreparedListener { player ->
+                    if (streamGeneration.get() != myGen) {
+                        try { player.release() } catch (_: Throwable) {}
+                        return@setOnPreparedListener
+                    }
+                    try {
+                        player.start()
+                        onStreamStateChanged?.invoke("playing")
+                    } catch (_: Throwable) {
+                        onStreamStateChanged?.invoke("error")
+                    }
+                }
+                setOnErrorListener { player, _, _ ->
+                    if (streamGeneration.get() == myGen) {
+                        onStreamStateChanged?.invoke("error")
+                        mediaPlayer = null
+                    }
+                    try { player.release() } catch (_: Throwable) {}
+                    true
+                }
+                setOnCompletionListener {
+                    if (streamGeneration.get() == myGen) {
+                        onStreamStateChanged?.invoke("paused")
+                    }
+                }
                 prepareAsync()
             }
             mediaPlayer = mp
             true
         } catch (_: Throwable) {
+            onStreamStateChanged?.invoke("error")
             false
         }
     }
@@ -161,8 +187,11 @@ object DotaroAudioEngine {
     }
 
     fun stopStream() {
+        streamGeneration.incrementAndGet()
         try {
             mediaPlayer?.stop()
+        } catch (_: Throwable) {}
+        try {
             mediaPlayer?.release()
         } catch (_: Throwable) {}
         mediaPlayer = null

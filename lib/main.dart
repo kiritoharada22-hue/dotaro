@@ -233,6 +233,8 @@ class _ResponsivePreviewHostState extends State<_ResponsivePreviewHost> {
                             'assets/clay/app_icon.png',
                             width: 28,
                             height: 28,
+                            cacheWidth: 96,
+                            cacheHeight: 96,
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => Icon(
                               LucideIcons.clock,
@@ -507,10 +509,20 @@ class _TempoHomeShellState extends State<TempoHomeShell>
       builder: (context, activeWorld, _) {
         return ValueListenableBuilder<bool>(
           valueListenable: los.livingSkyNotifier,
-          builder: (context, livingSky, _) => Scaffold(
-            body: AmbientMeshBackground(
-              livingSky: livingSky,
-            child: Stack(
+          builder: (context, livingSky, _) => PopScope(
+            canPop: !_crescentOpen && activeWorld == DotaroWorld.today,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (_crescentOpen) {
+                setState(() => _crescentOpen = false);
+              } else if (activeWorld != DotaroWorld.today) {
+                _selectWorld(DotaroWorld.today);
+              }
+            },
+            child: Scaffold(
+              body: AmbientMeshBackground(
+                livingSky: livingSky,
+                child: Stack(
               children: [
                 // 1. Active World Content
                 SafeArea(
@@ -670,6 +682,7 @@ class _TempoHomeShellState extends State<TempoHomeShell>
             ),
           ),
         ),
+      ),
       );
       },
     );

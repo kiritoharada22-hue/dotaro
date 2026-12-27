@@ -3,6 +3,22 @@ import 'package:flutter/services.dart';
 
 const MethodChannel _audioChannel = MethodChannel('app.dotaro/audio');
 
+bool _handlerRegistered = false;
+void Function(String state)? _activeStateCallback;
+
+void _ensureAudioCallbackHandler() {
+  if (_handlerRegistered || kIsWeb) return;
+  _handlerRegistered = true;
+  _audioChannel.setMethodCallHandler((call) async {
+    if (call.method == 'onStreamState') {
+      final state = call.arguments?.toString() ?? '';
+      if (state.isNotEmpty) {
+        _activeStateCallback?.call(state);
+      }
+    }
+  });
+}
+
 bool get isNativeStreamSupported =>
     !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.iOS ||
@@ -15,6 +31,8 @@ Future<bool> playStreamUrl(
   void Function(String state)? onStateChanged,
 }) async {
   if (!isNativeStreamSupported) return false;
+  _ensureAudioCallbackHandler();
+  _activeStateCallback = onStateChanged;
   try {
     onStateChanged?.call('buffering');
     final ok = await _audioChannel.invokeMethod<bool>('playStream', {
@@ -23,7 +41,10 @@ Future<bool> playStreamUrl(
           'volume': volume.clamp(0.0, 1.0),
         }) ??
         false;
-    onStateChanged?.call(ok ? 'playing' : 'error');
+    if (!ok) {
+      onStateChanged?.call('error');
+    }
+    // Wait for true native async 'playing' / 'error' callback via onStreamState!
     return ok;
   } catch (_) {
     onStateChanged?.call('error');
@@ -32,6 +53,7 @@ Future<bool> playStreamUrl(
 }
 
 Future<void> stopStreamUrl() async {
+  _activeStateCallback = null;
   if (!isNativeStreamSupported) return;
   try {
     await _audioChannel.invokeMethod<void>('stopStream');

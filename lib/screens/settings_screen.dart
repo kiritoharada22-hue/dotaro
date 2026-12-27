@@ -81,7 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       useRootNavigator: false,
       builder: (ctx) => AlertDialog(
-        title: const Text('Backup Ready (JSON v2)'),
+        title: const Text('Backup Ready (JSON v3)'),
         content: SizedBox(
           width: 340,
           child: Column(
@@ -89,7 +89,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Includes all items, streaks, templates, focus logs, and preferences. API keys and OAuth tokens are stripped for safety.',
+                'Includes all items, streaks, focus logs, Life OS data (Gym, Runs, Fuel, Expenses, Bills, Sleep, Notes, Journal), and preferences. Private PIN, API keys, and OAuth tokens are stripped for safety.',
               ),
               const SizedBox(height: 10),
               Container(
@@ -412,46 +412,137 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _setCeramicPin() async {
+    final los = widget.controller.lifeOs;
+    final hasExisting = (los.prefs.pinCode?.length ?? 0) == 4;
+    final currentCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
-    final saved = await showDialog<String>(
+    final confirmCtrl = TextEditingController();
+    String? errorMsg;
+
+    final result = await showDialog<String>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Set 4-Digit Ceramic PIN'),
-        content: TextField(
-          controller: pinCtrl,
-          autofocus: true,
-          maxLength: 4,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: '4 digits',
-            hintText: '1234',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(hasExisting ? 'Manage 4-Digit PIN' : 'Set 4-Digit Ceramic PIN'),
+          content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (hasExisting) ...[
+                  TextField(
+                    controller: currentCtrl,
+                    autofocus: true,
+                    maxLength: 4,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Current 4-digit PIN',
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                TextField(
+                  controller: pinCtrl,
+                  autofocus: !hasExisting,
+                  maxLength: 4,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: hasExisting ? 'New 4-digit PIN' : 'New 4 digits',
+                    hintText: '1234',
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: confirmCtrl,
+                  maxLength: 4,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Confirm 4-digit PIN',
+                  ),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    errorMsg!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final clean = pinCtrl.text.trim();
-              if (clean.length == 4 && int.tryParse(clean) != null) {
+          actions: [
+            if (hasExisting)
+              TextButton(
+                onPressed: () {
+                  if (currentCtrl.text.trim() != los.prefs.pinCode) {
+                    setS(() => errorMsg = 'Enter your current PIN first to remove it.');
+                    return;
+                  }
+                  Navigator.pop(ctx, '__REMOVE__');
+                },
+                child: Text(
+                  'Remove',
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (hasExisting && currentCtrl.text.trim() != los.prefs.pinCode) {
+                  setS(() => errorMsg = 'Current PIN is incorrect.');
+                  return;
+                }
+                final clean = pinCtrl.text.trim();
+                final confirm = confirmCtrl.text.trim();
+                if (clean.length != 4 || int.tryParse(clean) == null) {
+                  setS(() => errorMsg = 'Enter exactly 4 numeric digits.');
+                  return;
+                }
+                if (clean != confirm) {
+                  setS(() => errorMsg = 'PIN entries do not match.');
+                  return;
+                }
                 Navigator.pop(ctx, clean);
-              }
-            },
-            child: const Text('Save PIN'),
-          ),
-        ],
+              },
+              child: const Text('Save PIN'),
+            ),
+          ],
+        ),
       ),
-    );
-    if (saved != null) {
-      final los = widget.controller.lifeOs;
-      await los.updatePrefs(los.prefs.copyWith(pinCode: saved));
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        currentCtrl.dispose();
+        pinCtrl.dispose();
+        confirmCtrl.dispose();
+      });
+    });
+
+    if (result == '__REMOVE__') {
+      await los.updatePrefs(
+        los.prefs.copyWith(clearPinCode: true, lockJournal: false, lockMoney: false),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('4-digit Ceramic PIN saved.')),
+          const SnackBar(content: Text('Ceramic PIN removed.')),
+        );
+      }
+    } else if (result != null) {
+      await los.updatePrefs(los.prefs.copyWith(pinCode: result));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('4-digit Ceramic PIN saved & confirmed.')),
         );
       }
     }

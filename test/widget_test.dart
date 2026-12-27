@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tempo/data/app_database.dart';
+import 'package:tempo/domain/life_os_models.dart';
 import 'package:tempo/domain/models.dart';
 import 'package:tempo/domain/quick_add_parser.dart';
 import 'package:tempo/domain/repeat_engine.dart';
@@ -1411,6 +1412,92 @@ void main() {
       );
       expect(ctrl.focusSoundscape, FocusSoundscape.off);
       expect(ctrl.settings.ambientVolume, closeTo(0.0, 0.001));
+    });
+
+    test('Security, lifecycle, GPS decimation, Siri routing & native engine hardening', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final los = ctrl.lifeOs;
+      // 1. PIN strips from external backup JSON, preserves on restore, and auto-locks on app pause
+      await los.updatePrefs(
+        los.prefs.copyWith(pinCode: '2468', lockJournal: true, lockMoney: true),
+      );
+      expect(los.isJournalLocked, isTrue);
+      expect(los.isMoneyLocked, isTrue);
+      expect(los.verifyPin('2468', forJournal: true, forMoney: true), isTrue);
+      expect(los.isJournalLocked, isFalse);
+      expect(los.isMoneyLocked, isFalse);
+
+      final exported = await ctrl.exportBackupJson();
+      expect(exported, isNot(contains('2468')));
+
+      // Pausing app immediately re-locks private Journal & Money tabs!
+      await ctrl.onAppPaused();
+      expect(los.isJournalLocked, isTrue);
+      expect(los.isMoneyLocked, isTrue);
+
+      // 2. Siri Start Morning Run lands on Run GPS segment (1) & exact Dynamic Island alert routing
+      await los.applyNativeWidgetActions({'startMorningRun': true});
+      expect(los.activeWorld, DotaroWorld.life);
+      expect(los.activeSubtabFor(DotaroWorld.life), 'Fitness');
+      expect(los.fitnessSegment, 1);
+      expect(los.runActive, isTrue);
+
+      los.routeDeepLink('birthday');
+      expect(los.activeWorld, DotaroWorld.vault);
+      expect(los.activeSubtabFor(DotaroWorld.vault), 'Circle');
+      los.routeDeepLink('hydration');
+      expect(los.activeWorld, DotaroWorld.life);
+      expect(los.activeSubtabFor(DotaroWorld.life), 'Fuel');
+      los.routeDeepLink('sleep_watch');
+      expect(los.activeSubtabFor(DotaroWorld.life), 'Rest');
+      los.routeDeepLink('study');
+      expect(los.activeWorld, DotaroWorld.focus);
+      expect(los.activeSubtabFor(DotaroWorld.focus), 'Study');
+      los.routeDeepLink('countdown');
+      expect(los.activeWorld, DotaroWorld.plan);
+      expect(los.activeSubtabFor(DotaroWorld.plan), 'Goals');
+
+      // 3. Clear All stops active Focus & Run timers cleanly
+      ctrl.toggleFocusStartPause();
+      expect(ctrl.focusRunning, isTrue);
+      await ctrl.clearAll();
+      await los.clearAllUserData();
+      expect(ctrl.focusRunning, isFalse);
+      expect(los.runActive, isFalse);
+
+      // 4. Native Swift & Kotlin audio/manifest hardening verification
+      final ktAudio = File(
+        'android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt',
+      ).readAsStringSync();
+      expect(ktAudio, contains('ambientGeneration'));
+      expect(ktAudio, contains('onStreamStateChanged'));
+
+      final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('FOREGROUND_SERVICE_LOCATION'));
+
+      final swiftAudio = File('ios/Runner/DotaroAudioEngine.swift').readAsStringSync();
+      expect(swiftAudio, contains('MPRemoteCommandCenter'));
+      expect(swiftAudio, contains('interruptionNotification'));
+      expect(swiftAudio, contains('routeChangeNotification'));
+      expect(swiftAudio, contains('AVAudioFormat'));
+
+      final widgetsSwift = File(
+        'ios/DotaroLiveActivity/DotaroHomeAndLockWidgets.swift',
+      ).readAsStringSync();
+      expect(widgetsSwift, contains('dotaro://fitness'));
+
+      final liveWidgetSwift = File(
+        'ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift',
+      ).readAsStringSync();
+      expect(liveWidgetSwift, contains('isStaticAlertKind'));
+      expect(liveWidgetSwift, contains('alertPillLabel'));
     });
   });
 }

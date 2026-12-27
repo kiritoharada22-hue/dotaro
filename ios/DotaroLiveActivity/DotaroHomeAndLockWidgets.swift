@@ -772,7 +772,7 @@ struct DotaroFuelWidgetView: View {
       .dotaroWidgetBackground {
         LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
       }
-      .widgetURL(URL(string: "dotaro://life"))
+      .widgetURL(URL(string: "dotaro://fuel"))
     }
   }
 }
@@ -841,7 +841,7 @@ struct DotaroFitnessWidgetView: View {
     .dotaroWidgetBackground {
       LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
-    .widgetURL(URL(string: "dotaro://life"))
+    .widgetURL(URL(string: "dotaro://fitness"))
   }
 }
 
@@ -925,8 +925,10 @@ struct DotaroMindWidgetView: View {
             Button(intent: LogMoodWidgetIntent(moodKey: item.0, moodLabel: item.1)) {
               Text(item.1)
                 .font(.system(size: 10, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
                 .foregroundStyle(.white)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(moodColor(item.0), in: Capsule())
             }

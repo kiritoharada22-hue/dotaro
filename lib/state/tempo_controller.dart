@@ -15,6 +15,7 @@ import '../domain/streak_engine.dart';
 import '../services/ambient_sound_service.dart';
 import '../services/backup_service.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/focus_audio_service.dart';
 import '../services/google_calendar_service.dart';
 import '../services/ics_service.dart';
 import '../services/live_activity_service.dart';
@@ -697,11 +698,11 @@ class TempoController extends ChangeNotifier {
 
     final (badge, accent, kind) = switch (nextAlert.kind) {
       'bill' => ('BILL DUE', 'terracotta', 'bill'),
-      'birthday' => ('BIRTHDAY', 'amber', 'alert'),
-      'hydration' => ('HYDRATION', 'teal', 'alert'),
-      'sleep' => ('BEDTIME', 'indigo', 'alert'),
-      'study' => ('STUDY REVIEW', 'indigo', 'alert'),
-      'countdown' => ('D-DAY', 'terracotta', 'alert'),
+      'birthday' => ('BIRTHDAY', 'amber', 'birthday'),
+      'hydration' => ('HYDRATION', 'teal', 'hydration'),
+      'sleep' => ('BEDTIME', 'indigo', 'sleep_watch'),
+      'study' => ('STUDY REVIEW', 'indigo', 'study'),
+      'countdown' => ('D-DAY', 'terracotta', 'countdown'),
       _ => (
           nextAlert.urgent ? 'UP NEXT · URGENT' : 'NEXT REMINDER',
           nextAlert.urgent ? 'terracotta' : 'indigo',
@@ -1727,6 +1728,8 @@ class TempoController extends ChangeNotifier {
     await db.insertFocusSessionsBatch(payload.focusSessions);
     if (payload.lifeOs != null) {
       await lifeOs.importFromJsonMap(payload.lifeOs!);
+    } else if (replaceExisting) {
+      await lifeOs.clearAllUserData();
     }
     if (payload.settings != null) {
       // Preserve local API credentials while applying restored visual/reminder preferences
@@ -1867,8 +1870,28 @@ class TempoController extends ChangeNotifier {
   }
 
   Future<void> clearAll() async {
+    _focusTicker?.cancel();
+    _focusTicker = null;
+    _focusEndsAt = null;
+    _focusFlowStartedAt = null;
+    _focusFlowPausedElapsed = 0;
+    _focusIsBreak = false;
+    _focusPausedRemaining = _focusTotalSeconds;
+    _focusItemId = null;
+    AmbientSoundService.stop();
+    await FocusAudioService.instance.stop();
+    await LiveActivityService.endAll();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_activeFocusKey);
+    } catch (_) {}
     await db.clearAllData();
-    await updateSettings(settings.copyWith(showSampleBanner: false));
+    await updateSettings(
+      settings.copyWith(
+        showSampleBanner: false,
+        focusSoundscape: 'off',
+      ),
+    );
   }
 
   /// Realistic starter workspace showcasing every feature, with a 1-tap

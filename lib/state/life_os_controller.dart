@@ -564,14 +564,64 @@ class LifeOsController extends ChangeNotifier {
     _circlePeople = const [];
   }
 
-  Future<void> clearAllUserData() async {
-    _seedDefaults();
-    notifyListeners();
-    await _persist();
+  Future<void> _stopAllActiveSessions() async {
+    _ritualTimer?.cancel();
+    _ritualTimer = null;
+    _activeRitual = null;
+    _ritualRunning = false;
+
+    _gymElapsedTimer?.cancel();
+    _gymElapsedTimer = null;
+    _gymRestTimer?.cancel();
+    _gymRestTimer = null;
+    _activeGymSplitName = null;
+    _activeGymStartedAt = null;
+    _activeGymExercises = const [];
+    _gymRestRemainingSec = 0;
+    _gymRestTotalSec = 0;
+    _gymRestExerciseName = null;
+
+    _runTickTimer?.cancel();
+    _runTickTimer = null;
+    await _gpsSub?.cancel();
+    _gpsSub = null;
+    _runActive = false;
+    _runPaused = false;
+    _runElapsedSec = 0;
+    _runDistanceMeters = 0;
+    _runElevationGain = 0;
+    _runPoints = [];
+    _runSplits = [];
+
+    _readingTimer?.cancel();
+    _readingTimer = null;
+    _readingShelfItemId = null;
+    _readingSessionSec = 0;
+
+    _idleSessionTicker?.cancel();
+    _idleSessionTicker = null;
+    _activeIdleSession = null;
+    _journalUnlocked = false;
+    _moneyUnlocked = false;
+
+    await LiveActivityService.endAll();
   }
 
-  Map<String, dynamic> exportToJsonMap() => {
-        'prefs': _prefs.toJson(),
+  Future<void> clearAllUserData() async {
+    await _stopAllActiveSessions();
+    _seedDefaults();
+    notifyListeners();
+    await _persist(immediate: true);
+  }
+
+  /// Exports Life OS state as JSON.
+  /// By default (`includePrivatePin: false`), strips `pinCode` so Backup JSON
+  /// files & Cloud Share Codes NEVER leak the user's 4-digit private PIN!
+  Map<String, dynamic> exportToJsonMap({bool includePrivatePin = false}) => {
+        'prefs': (includePrivatePin
+                ? _prefs
+                : _prefs.copyWith(clearPinCode: true))
+            .toJson(),
         'blueprints': _blueprints.map((e) => e.toJson()).toList(),
         'goals': _goals.map((e) => e.toJson()).toList(),
         'countdowns': _countdowns.map((e) => e.toJson()).toList(),
@@ -607,8 +657,15 @@ class LifeOsController extends ChangeNotifier {
       };
 
   Future<void> importFromJsonMap(Map<String, dynamic> map) async {
+    final existingPin = _prefs.pinCode;
     _loadFromJsonMap(map);
-    await _persist();
+    // Preserve local device PIN when restoring a secret-stripped backup!
+    if ((_prefs.pinCode == null || _prefs.pinCode!.isEmpty) &&
+        existingPin != null &&
+        existingPin.length == 4) {
+      _prefs = _prefs.copyWith(pinCode: existingPin);
+    }
+    await _persist(immediate: true);
     notifyListeners();
   }
 
@@ -679,14 +736,43 @@ class LifeOsController extends ChangeNotifier {
         .toList();
   }
 
-  Future<void> _persist() async {
+  Timer? _persistDebounce;
+  bool _persistDirty = false;
+
+  Future<void> _persist({bool immediate = false}) async {
+    _persistDirty = true;
+    onDataMutated?.call();
+    if (immediate) {
+      _persistDebounce?.cancel();
+      _persistDebounce = null;
+      await _writePersistNow();
+      return;
+    }
+    _persistDebounce?.cancel();
+    _persistDebounce = Timer(const Duration(milliseconds: 220), () {
+      _writePersistNow();
+    });
+  }
+
+  Future<void> flushPersist() async {
+    _persistDebounce?.cancel();
+    _persistDebounce = null;
+    if (_persistDirty) {
+      await _writePersistNow();
+    }
+  }
+
+  Future<void> _writePersistNow() async {
+    _persistDirty = false;
     try {
       final sp = await SharedPreferences.getInstance();
-      await sp.setString(_storageKey, jsonEncode(exportToJsonMap()));
+      await sp.setString(
+        _storageKey,
+        jsonEncode(exportToJsonMap(includePrivatePin: true)),
+      );
     } catch (e) {
       debugPrint('LifeOsController persist error: $e');
     }
-    onDataMutated?.call();
   }
 
   Future<void> updatePrefs(LifeOsPreferences next) async {
@@ -1538,27 +1624,48 @@ class LifeOsController extends ChangeNotifier {
                   allowBackgroundLocationUpdates: true,
                   showBackgroundLocationIndicator: true,
                 )
-              : const LocationSettings(
+              : AndroidSettings(
                   accuracy: LocationAccuracy.high,
                   distanceFilter: 5,
+                  intervalDuration: const Duration(seconds: 2),
+                  foregroundNotificationConfig:
+                      const ForegroundNotificationConfig(
+                    notificationTitle: 'Dotaro Morning Run',
+                    notificationText:
+                        'Recording live GPS pace & distance in background',
+                    enableWakeLock: true,
+                  ),
                 );
 
       _gpsSub = Geolocator.getPositionStream(locationSettings: locSettings)
-          .listen((pos) {
-        if (!_runActive || _runPaused) return;
-        _hasRealGpsFix = true;
-        _appendRunPoint(
-          GpsTrackPoint(
-            lat: pos.latitude,
-            lng: pos.longitude,
-            altitude: pos.altitude,
-            timestampMs: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
-        notifyListeners();
-      });
+          .listen(
+        (pos) {
+          if (!_runActive || _runPaused) return;
+          _hasRealGpsFix = true;
+          _appendRunPoint(
+            GpsTrackPoint(
+              lat: pos.latitude,
+              lng: pos.longitude,
+              altitude: pos.altitude,
+              timestampMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+          liveTickNotifier.value++;
+        },
+        onError: (_) {
+          // Gracefully keep timer alive if GPS temporarily loses signal
+        },
+      );
     } catch (_) {
       _runIsDemo = true;
+      _demoTrack = _selectedGuideRoute?.points.isNotEmpty == true
+          ? _selectedGuideRoute!.points
+          : RunRouteService.buildDemoTrack(
+              startLat: _mapLat,
+              startLng: _mapLng,
+              targetKm: _selectedTargetKm,
+            );
+      _demoTrackIdx = 0;
     }
   }
 
@@ -1577,21 +1684,36 @@ class LifeOsController extends ChangeNotifier {
         if (dAlt > 0.3 && dAlt < 30) _runElevationGain += dAlt;
       }
     }
-    _runPoints = [..._runPoints, pt];
+    _runPoints.add(pt);
     _mapLat = pt.lat;
     _mapLng = pt.lng;
 
     final completedKm = (_runDistanceMeters / 1000.0).floor();
     if (completedKm > _lastSplitBoundaryKm) {
       final splitSec = math.max(1, _runElapsedSec - _lastSplitElapsedSec);
-      _runSplits = [
-        ..._runSplits,
+      _runSplits.add(
         RunSplitRecord(kmNumber: completedKm, splitSeconds: splitSec),
-      ];
+      );
       _lastSplitBoundaryKm = completedKm;
       _lastSplitElapsedSec = _runElapsedSec;
       SoundHaptics.tap();
     }
+  }
+
+  /// Downsamples long GPS tracks to <= 300 points before persisting to keep
+  /// SharedPreferences JSON small, fast, and memory-friendly on 1h+ runs.
+  List<GpsTrackPoint> _decimateTrackPoints(
+    List<GpsTrackPoint> pts, {
+    int maxPoints = 300,
+  }) {
+    if (pts.length <= maxPoints) return List<GpsTrackPoint>.from(pts);
+    final out = <GpsTrackPoint>[];
+    final step = (pts.length - 1) / (maxPoints - 1);
+    for (var i = 0; i < maxPoints - 1; i++) {
+      out.add(pts[(i * step).round()]);
+    }
+    out.add(pts.last);
+    return out;
   }
 
   void toggleRunPause() {
@@ -1615,8 +1737,8 @@ class LifeOsController extends ChangeNotifier {
       durationSeconds: math.max(10, _runElapsedSec),
       elevationGainMeters: _runElevationGain,
       calories: (_runDistanceMeters / 1000.0 * 64).round(),
-      points: _runPoints,
-      splits: _runSplits,
+      points: _decimateTrackPoints(_runPoints),
+      splits: List<RunSplitRecord>.from(_runSplits),
     );
 
     if (_runDistanceMeters >= 50) {
@@ -1632,7 +1754,7 @@ class LifeOsController extends ChangeNotifier {
     _runElevationGain = 0;
     LiveActivityService.endAll();
     notifyListeners();
-    await _persist();
+    await _persist(immediate: true);
     return log;
   }
 
@@ -1944,6 +2066,10 @@ class LifeOsController extends ChangeNotifier {
 
   /// Called when phone locks / app moves to background.
   Future<void> onAppPaused([DateTime? nowOverride]) async {
+    // Auto-lock PIN-protected Journal & Money tabs whenever user leaves Dotaro!
+    if (_journalUnlocked || _moneyUnlocked) {
+      lockPrivateTabs();
+    }
     final now = nowOverride ?? DateTime.now();
     _lastActiveAt = now;
     if (_activeIdleSession == null &&
@@ -1952,9 +2078,10 @@ class LifeOsController extends ChangeNotifier {
       // Automatically arm Dynamic Island "Are you sleeping?" check-in!
       // Marked autoArmed=true so returning within the grace window auto-cancels!
       await startSleepCheckIn(startedAt: now, autoArmed: true);
+      await flushPersist();
       return;
     }
-    await _persist();
+    await _persist(immediate: true);
   }
 
   /// Called when user picks up phone & returns to Dotaro.
@@ -2767,6 +2894,7 @@ class LifeOsController extends ChangeNotifier {
       changed = true;
     }
     if (actions['startMorningRun'] == true) {
+      _fitnessSegment = 1;
       navigateTo(DotaroWorld.life, subtab: 'Fitness');
       await startMorningRun();
       changed = true;
@@ -2795,13 +2923,17 @@ class LifeOsController extends ChangeNotifier {
         navigateTo(DotaroWorld.today, subtab: 'Flow');
       case 'plan':
         navigateTo(DotaroWorld.plan, subtab: 'Calendar');
+      case 'countdown' || 'goals':
+        navigateTo(DotaroWorld.plan, subtab: 'Goals');
       case 'focus':
         navigateTo(DotaroWorld.focus, subtab: 'Timer');
       case 'audio' || 'music':
         navigateTo(DotaroWorld.focus, subtab: 'Audio');
       case 'routine':
         navigateTo(DotaroWorld.focus, subtab: 'Rituals');
-      case 'life' || 'fuel':
+      case 'study':
+        navigateTo(DotaroWorld.focus, subtab: 'Study');
+      case 'life' || 'fuel' || 'hydration':
         navigateTo(DotaroWorld.life, subtab: 'Fuel');
       case 'run':
         _fitnessSegment = 1;
@@ -2809,10 +2941,12 @@ class LifeOsController extends ChangeNotifier {
       case 'fitness' || 'gym_rest':
         _fitnessSegment = 0;
         navigateTo(DotaroWorld.life, subtab: 'Fitness');
-      case 'rest' || 'sleep_check' || 'sleep_active':
+      case 'rest' || 'sleep_check' || 'sleep_active' || 'sleep_watch':
         navigateTo(DotaroWorld.life, subtab: 'Rest');
       case 'mind':
         navigateTo(DotaroWorld.mind, subtab: 'Journal');
+      case 'circle' || 'birthday':
+        navigateTo(DotaroWorld.vault, subtab: 'Circle');
       case 'vault' || 'bill' || 'money':
         navigateTo(DotaroWorld.vault, subtab: 'Money');
       default:
@@ -2822,6 +2956,7 @@ class LifeOsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _persistDebounce?.cancel();
     _ritualTimer?.cancel();
     _gymElapsedTimer?.cancel();
     _gymRestTimer?.cancel();

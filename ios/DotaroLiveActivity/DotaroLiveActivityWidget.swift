@@ -42,10 +42,48 @@ private struct DotaroIslandTheme {
       return "moon.stars.fill"
     case "bill":
       return "creditcard.fill"
+    case "birthday":
+      return "gift.fill"
+    case "hydration":
+      return "drop.fill"
+    case "sleep_watch":
+      return "bed.double.fill"
+    case "study":
+      return "book.fill"
+    case "countdown":
+      return "flag.fill"
     case "alert":
       return "bell.badge.fill"
     default:
       return "flame.fill"
+    }
+  }
+
+  static func isStaticAlertKind(_ kind: String) -> Bool {
+    switch kind {
+    case "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown":
+      return true
+    default:
+      return false
+    }
+  }
+
+  static func alertPillLabel(for kind: String) -> String {
+    switch kind {
+    case "bill":
+      return "DUE"
+    case "birthday":
+      return "BDAY"
+    case "hydration":
+      return "SIP"
+    case "sleep_watch":
+      return "REST"
+    case "study":
+      return "STUDY"
+    case "countdown":
+      return "D-DAY"
+    default:
+      return "NOW"
     }
   }
 
@@ -76,7 +114,7 @@ struct DotaroLiveActivityWidget: Widget {
       let range = DotaroIslandTheme.interval(for: context.state)
       let countsDown = context.state.kind != "run" && context.state.kind != "sleep_active"
       let isSleepCheck = context.state.kind == "sleep_check"
-      let isAlertBanner = context.state.kind == "alert" || context.state.kind == "bill"
+      let isAlertBanner = DotaroIslandTheme.isStaticAlertKind(context.state.kind)
 
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 10) {
@@ -102,7 +140,14 @@ struct DotaroLiveActivityWidget: Widget {
 
           Spacer(minLength: 8)
 
-          if context.state.isPaused {
+          if isAlertBanner {
+            Text(DotaroIslandTheme.alertPillLabel(for: context.state.kind))
+              .font(.system(size: 12, weight: .heavy, design: .rounded))
+              .foregroundStyle(accent)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(accent.opacity(0.20), in: Capsule())
+          } else if context.state.isPaused {
             VStack(alignment: .trailing, spacing: 1) {
               Text(DotaroIslandTheme.formatSeconds(context.state.pausedRemainingSeconds))
                 .font(.system(size: 20, weight: .bold, design: .rounded))
@@ -189,7 +234,7 @@ struct DotaroLiveActivityWidget: Widget {
       let range = DotaroIslandTheme.interval(for: context.state)
       let countsDown = context.state.kind != "run" && context.state.kind != "sleep_active"
       let isSleepCheck = context.state.kind == "sleep_check"
-      let isAlertBanner = context.state.kind == "alert" || context.state.kind == "bill"
+      let isAlertBanner = DotaroIslandTheme.isStaticAlertKind(context.state.kind)
 
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
@@ -206,7 +251,14 @@ struct DotaroLiveActivityWidget: Widget {
         }
 
         DynamicIslandExpandedRegion(.trailing) {
-          if context.state.isPaused {
+          if isAlertBanner {
+            Text(DotaroIslandTheme.alertPillLabel(for: context.state.kind))
+              .font(.system(size: 11.5, weight: .heavy, design: .rounded))
+              .foregroundStyle(accent)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 4)
+              .background(accent.opacity(0.20), in: Capsule())
+          } else if context.state.isPaused {
             Text(DotaroIslandTheme.formatSeconds(context.state.pausedRemainingSeconds))
               .font(.system(size: 16, weight: .bold, design: .rounded))
               .monospacedDigit()
@@ -298,7 +350,12 @@ struct DotaroLiveActivityWidget: Widget {
           .foregroundStyle(accent)
           .padding(.leading, 2)
       } compactTrailing: {
-        if context.state.isPaused {
+        if isAlertBanner {
+          Text(DotaroIslandTheme.alertPillLabel(for: context.state.kind))
+            .font(.system(size: 11, weight: .heavy, design: .rounded))
+            .foregroundStyle(accent)
+            .padding(.horizontal, 4)
+        } else if context.state.isPaused {
           Text(DotaroIslandTheme.formatSeconds(context.state.pausedRemainingSeconds))
             .font(.system(size: 12, weight: .bold, design: .rounded))
             .monospacedDigit()

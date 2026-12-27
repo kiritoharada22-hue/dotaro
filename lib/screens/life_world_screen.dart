@@ -935,6 +935,10 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
   double? _lastLat;
   double? _lastLng;
   String? _lastRouteId;
+  // 0 = Terrain (Strava Outdoors Esri World Topo in Light / Carto Dark Matter in Dark)
+  // 1 = Clean (Google/Apple Carto Voyager @2x in Light / Dark Minimal in Dark)
+  // 2 = Satellite (Esri World Imagery + Crisp Street Labels)
+  int _mapStyle = 0;
 
   @override
   void dispose() {
@@ -958,7 +962,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
           _mapController.fitCamera(
             CameraFit.bounds(
               bounds: LatLngBounds.fromPoints(pts),
-              padding: const EdgeInsets.all(28),
+              padding: const EdgeInsets.fromLTRB(34, 48, 48, 86),
             ),
           );
         } catch (_) {}
@@ -977,11 +981,591 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
     }
   }
 
+  ({
+    String baseUrl,
+    List<String> overlayUrls,
+    int maxNativeZoom,
+    bool darkSurface,
+  }) _resolveMapLayers({required bool isDark, required int style}) {
+    if (style == 2) {
+      // Google Maps Hybrid Satellite: Esri World Imagery + Road & Place Labels
+      return (
+        baseUrl:
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        overlayUrls: const [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        ],
+        maxNativeZoom: 17,
+        darkSurface: true,
+      );
+    }
+    if (style == 1) {
+      // Ultra-clean Studio Porcelain (Light) / Pure Obsidian Canvas (Dark)
+      return isDark
+          ? (
+              baseUrl:
+                  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+              overlayUrls: const [],
+              maxNativeZoom: 16,
+              darkSurface: true,
+            )
+          : (
+              baseUrl:
+                  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+              overlayUrls: const [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+              ],
+              maxNativeZoom: 16,
+              darkSurface: false,
+            );
+    }
+    // Style 0 (Default): Strava Outdoors Terrain (Light) / Hand-crafted Esri Obsidian Dark Canvas (Dark)
+    return isDark
+        ? (
+            baseUrl:
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+            overlayUrls: const [
+              'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            ],
+            maxNativeZoom: 16,
+            darkSurface: true,
+          )
+        : (
+            baseUrl:
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+            overlayUrls: const [],
+            maxNativeZoom: 17,
+            darkSurface: false,
+          );
+  }
+
+  void _stepZoom(MapController ctrl, double delta) {
+    try {
+      final cam = ctrl.camera;
+      final nextZoom = (cam.zoom + delta).clamp(10.0, 17.5);
+      ctrl.move(cam.center, nextZoom);
+    } catch (_) {}
+  }
+
+  /// Computes crisp 1k / 2k / 3k... milepost markers along the active or planned route.
+  List<(int, LatLng)> _computeKmMarkers(List<LatLng> pts) {
+    if (pts.length < 3) return const [];
+    final out = <(int, LatLng)>[];
+    var accum = 0.0;
+    var nextKm = 1;
+    for (var i = 1; i < pts.length; i++) {
+      final a = pts[i - 1];
+      final b = pts[i];
+      accum += RunRouteService.haversineMeters(
+        a.latitude,
+        a.longitude,
+        b.latitude,
+        b.longitude,
+      );
+      if (accum >= nextKm * 1000.0) {
+        out.add((nextKm, b));
+        nextKm++;
+        if (out.length >= 8) break;
+      }
+    }
+    return out;
+  }
+
+  void _openFullscreenMap(BuildContext context, LifeOsController los) {
+    SoundHaptics.tap();
+    showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      barrierColor: Colors.black.withValues(alpha: 0.78),
+      builder: (ctx) => _FullscreenStravaMapDialog(
+        los: los,
+        initialStyle: _mapStyle,
+        computeKmMarkers: _computeKmMarkers,
+        onStyleChanged: (s) {
+          if (mounted) setState(() => _mapStyle = s);
+        },
+      ),
+    );
+  }
+
+  Widget _buildMapCanvas({
+    required BuildContext context,
+    required TempoPalette p,
+    required LifeOsController los,
+    required MapController ctrl,
+    required List<LatLng> guidePoints,
+    required List<LatLng> livePoints,
+    required double height,
+    required bool isFullscreen,
+    VoidCallback? onCloseFullscreen,
+  }) {
+    final layers = _resolveMapLayers(isDark: p.isDark, style: _mapStyle);
+    const stravaFlame = Color(0xFFFC4C02);
+    const stravaBlaze = Color(0xFFFF5E1A);
+    final darkMapSurface = layers.darkSurface;
+    final casingColor = darkMapSurface
+        ? const Color(0xFF0E1015).withValues(alpha: 0.90)
+        : Colors.white.withValues(alpha: 0.94);
+    final mapBgFallback = darkMapSurface
+        ? const Color(0xFF14161B)
+        : const Color(0xFFECEAE3);
+
+    final primaryRoute = livePoints.length >= 2 ? livePoints : guidePoints;
+    final kmMarkers = _computeKmMarkers(primaryRoute);
+    final startPin = primaryRoute.isNotEmpty ? primaryRoute.first : null;
+
+    // Telemetry displayed cleanly right over the smoked Strava bottom scrim
+    final guide = los.selectedGuideRoute;
+    final statDist = los.runActive
+        ? '${los.runDistanceKm.toStringAsFixed(2)} km'
+        : (guide != null
+            ? '${guide.distanceKm.toStringAsFixed(1)} km'
+            : '${los.runDistanceKm.toStringAsFixed(2)} km');
+    final statPace = los.runActive
+        ? '${RunRouteService.formatPace(los.runCurrentPaceMinPerKm)} /km'
+        : (guide != null ? '~5:40 /km' : '--:--');
+    final statElevLabel = los.runActive ? 'Elev' : (guide != null ? 'Burn' : 'Elev');
+    final statElev = los.runActive
+        ? '${los.runElevationGain.round()} m'
+        : (guide != null ? '~${(guide.distanceKm * 64).round()} kcal' : '0 m');
+    final statTime = los.runActive
+        ? RunRouteService.formatDuration(los.runElapsedSec)
+        : (guide != null ? '~${guide.estimatedMinutes}m' : '00:00');
+    final modeCaption = los.runActive
+        ? (los.runIsDemo ? 'Demo Run' : 'Live Run')
+        : (guide != null ? 'Planned Route' : 'Morning Run');
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(isFullscreen ? 26 : 28),
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: mapBgFallback,
+          border: Border.all(
+            color: darkMapSurface
+                ? Colors.white.withValues(alpha: 0.12)
+                : p.clayBorder,
+          ),
+          borderRadius: BorderRadius.circular(isFullscreen ? 26 : 28),
+        ),
+        child: Stack(
+          children: [
+            FlutterMap(
+              mapController: ctrl,
+              options: MapOptions(
+                initialCenter: LatLng(los.mapLat, los.mapLng),
+                initialZoom: 14.0,
+                minZoom: 10.0,
+                maxZoom: 17.5,
+                backgroundColor: mapBgFallback,
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.drag |
+                      InteractiveFlag.pinchZoom |
+                      InteractiveFlag.doubleTapZoom,
+                ),
+              ),
+              children: [
+                TileLayer(
+                  key: ValueKey<String>(layers.baseUrl),
+                  urlTemplate: layers.baseUrl,
+                  maxNativeZoom: layers.maxNativeZoom,
+                  userAgentPackageName: 'app.dotaro.dotaro',
+                ),
+                for (final overlay in layers.overlayUrls)
+                  TileLayer(
+                    key: ValueKey<String>(overlay),
+                    urlTemplate: overlay,
+                    maxNativeZoom: layers.maxNativeZoom,
+                    userAgentPackageName: 'app.dotaro.dotaro',
+                  ),
+                // Planned guide route: crisp Strava Flame when idle, soft blueprint under active trace
+                if (guidePoints.length >= 2)
+                  PolylineLayer(
+                    polylines: [
+                      if (!los.runActive)
+                        Polyline(
+                          points: guidePoints,
+                          strokeWidth: 9.0,
+                          strokeCap: StrokeCap.round,
+                          color: stravaFlame.withValues(alpha: 0.20),
+                        ),
+                      Polyline(
+                        points: guidePoints,
+                        strokeWidth: los.runActive ? 3.2 : 3.6,
+                        borderStrokeWidth: 1.5,
+                        borderColor: casingColor,
+                        strokeCap: StrokeCap.round,
+                        color: los.runActive
+                            ? const Color(0xFF38BDF8).withValues(alpha: 0.72)
+                            : stravaFlame,
+                      ),
+                    ],
+                  ),
+                // Live active GPS trace: glowing Strava Blaze double-layer precision stroke
+                if (livePoints.length >= 2)
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(
+                        points: livePoints,
+                        strokeWidth: 11.5,
+                        strokeCap: StrokeCap.round,
+                        color: stravaBlaze.withValues(alpha: 0.30),
+                      ),
+                      Polyline(
+                        points: livePoints,
+                        strokeWidth: 4.4,
+                        borderStrokeWidth: 1.7,
+                        borderColor: Colors.white.withValues(alpha: 0.94),
+                        strokeCap: StrokeCap.round,
+                        color: stravaBlaze,
+                      ),
+                    ],
+                  ),
+                MarkerLayer(
+                  markers: [
+                    // Crisp 1k, 2k, 3k... milepost dots right along the route!
+                    for (final km in kmMarkers)
+                      Marker(
+                        point: km.$2,
+                        width: 28,
+                        height: 18,
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4.5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF14161C)
+                                  .withValues(alpha: 0.86),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                width: 1.1,
+                              ),
+                            ),
+                            child: Text(
+                              '${km.$1}k',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w800,
+                                height: 1.0,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    // Emerald Start Pin
+                    if (startPin != null)
+                      Marker(
+                        point: startPin,
+                        width: 16,
+                        height: 16,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.30),
+                                blurRadius: 5,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    // Live GPS Runner Accuracy Halo + Core Beacon
+                    Marker(
+                      point: LatLng(los.mapLat, los.mapLng),
+                      width: 40,
+                      height: 40,
+                      child: Center(
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: (los.runActive
+                                        ? stravaFlame
+                                        : const Color(0xFF2563EB))
+                                    .withValues(alpha: 0.24),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            Container(
+                              width: 15,
+                              height: 15,
+                              decoration: BoxDecoration(
+                                color: los.runActive
+                                    ? stravaFlame
+                                    : const Color(0xFF2563EB),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 2.8,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.30),
+                                    blurRadius: 6,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+
+            // Top editorial feather for crisp button contrast
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: 54,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.26),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Bottom Strava-style Smoked Editorial Telemetry Scrim!
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(16, 40, 16, 14),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        const Color(0xFF0E1015).withValues(alpha: 0.62),
+                        const Color(0xFF0E1015).withValues(alpha: 0.90),
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
+                  ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: _MapHeroStat(
+                            label: modeCaption,
+                            value: statDist,
+                            highlight: true,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 3,
+                          child: _MapHeroStat(label: 'Pace', value: statPace),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 3,
+                          child: _MapHeroStat(label: statElevLabel, value: statElev),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: _MapHeroStat(
+                            label: 'Time',
+                            value: statTime,
+                            alignEnd: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                ),
+              ),
+            ),
+
+            // Top-left minimal frosted GPS status badge
+            Positioned(
+              top: 12,
+              left: 12,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF14161C).withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.16),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: los.runActive
+                            ? stravaFlame
+                            : (los.hasRealGpsFix
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFF59E0B)),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      los.runActive
+                          ? (los.runIsDemo ? 'DEMO LIVE' : 'LIVE GPS')
+                          : (los.hasRealGpsFix ? 'GPS READY' : 'LOCATE GPS'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Top-left below badge: 1-tap Basemap Style Switcher (Terrain · Clean · Satellite)
+            Positioned(
+              top: 44,
+              left: 12,
+              child: Container(
+                padding: const EdgeInsets.all(2.5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF14161C).withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.15),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final opt in const [
+                      (0, 'Terrain'),
+                      (1, 'Clean'),
+                      (2, 'Sat'),
+                    ])
+                      GestureDetector(
+                        onTap: () {
+                          SoundHaptics.tap();
+                          setState(() => _mapStyle = opt.$1);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _mapStyle == opt.$1
+                                ? stravaFlame
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9.5),
+                          ),
+                          child: Text(
+                            opt.$2,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: _mapStyle == opt.$1
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.76),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Top-right Controls Stack (Fullscreen / Close + Locate + Zoom +/-)
+            Positioned(
+              top: 12,
+              right: 12,
+              child: Column(
+                children: [
+                  _MapOverlayIconBtn(
+                    icon: isFullscreen
+                        ? LucideIcons.minimize2
+                        : LucideIcons.maximize2,
+                    tooltip: isFullscreen ? 'Close fullscreen' : 'Fullscreen map',
+                    darkSurface: true,
+                    onTap: () {
+                      if (isFullscreen) {
+                        onCloseFullscreen?.call();
+                      } else {
+                        _openFullscreenMap(context, los);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  _MapOverlayIconBtn(
+                    icon: LucideIcons.locateFixed,
+                    tooltip: 'Re-center GPS',
+                    darkSurface: true,
+                    onTap: () {
+                      SoundHaptics.tap();
+                      los.locateAndRecommendRoutes();
+                      try {
+                        ctrl.move(LatLng(los.mapLat, los.mapLng), 14.5);
+                      } catch (_) {}
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  _MapOverlayIconBtn(
+                    icon: LucideIcons.plus,
+                    tooltip: 'Zoom in',
+                    darkSurface: true,
+                    onTap: () => _stepZoom(ctrl, 1.0),
+                  ),
+                  const SizedBox(height: 4),
+                  _MapOverlayIconBtn(
+                    icon: LucideIcons.minus,
+                    tooltip: 'Zoom out',
+                    darkSurface: true,
+                    onTap: () => _stepZoom(ctrl, -1.0),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     final los = widget.controller.lifeOs;
-    const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
     return ValueListenableBuilder<int>(
       valueListenable: los.liveTickNotifier,
@@ -996,290 +1580,127 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 128),
           children: [
-            // Live Interactive Porcelain/Obsidian GPS Map
-            ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: Container(
-                height: 248,
-                decoration: BoxDecoration(
-                  border: Border.all(color: p.clayBorder),
-                  borderRadius: BorderRadius.circular(28),
-                ),
-                child: Stack(
-                  children: [
-                    FlutterMap(
-                      mapController: _mapController,
-                      options: MapOptions(
-                        initialCenter: LatLng(los.mapLat, los.mapLng),
-                        initialZoom: 13.8,
-                        interactionOptions: const InteractionOptions(
-                          flags: InteractiveFlag.pinchZoom |
-                              InteractiveFlag.doubleTapZoom,
-                        ),
-                      ),
+            _buildMapCanvas(
+              context: context,
+              p: p,
+              los: los,
+              ctrl: _mapController,
+              guidePoints: guidePoints,
+              livePoints: livePoints,
+              height: 348,
+              isFullscreen: false,
+            ),
+            const SizedBox(height: 10),
+
+            // Sleek Compact Run Action Strip (telemetry lives right on the Strava map scrim!)
+            ClayCard(
+              borderRadius: 22,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: !los.runActive
+                  ? Row(
                       children: [
-                        TileLayer(
-                          urlTemplate: tileUrl,
-                          userAgentPackageName: 'app.dotaro.dotaro',
-                          tileBuilder: (context, tileWidget, tile) {
-                            if (!p.isDark) return tileWidget;
-                            return ColorFiltered(
-                              colorFilter: const ColorFilter.matrix([
-                                -0.82, 0, 0, 0, 232,
-                                0, -0.82, 0, 0, 230,
-                                0, 0, -0.76, 0, 240,
-                                0, 0, 0, 1, 0,
-                              ]),
-                              child: tileWidget,
-                            );
-                          },
-                        ),
-                        if (guidePoints.length >= 2)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(
-                                points: guidePoints,
-                                strokeWidth: 4.5,
-                                color: p.schedule.withValues(alpha: 0.55),
-                              ),
-                            ],
-                          ),
-                        if (livePoints.length >= 2)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(
-                                points: livePoints,
-                                strokeWidth: 5.5,
-                                color: p.deadline,
-                              ),
-                            ],
-                          ),
-                        MarkerLayer(
-                          markers: [
-                            Marker(
-                              point: LatLng(los.mapLat, los.mapLng),
-                              width: 22,
-                              height: 22,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: p.deadline,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white,
-                                    width: 3,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: p.deadline.withValues(alpha: 0.45),
-                                      blurRadius: 10,
-                                    ),
-                                  ],
-                                ),
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFFC4C02),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
                               ),
                             ),
-                          ],
+                            onPressed: () {
+                              SoundHaptics.tap();
+                              los.startMorningRun(demoMode: false);
+                            },
+                            icon: const Icon(LucideIcons.play, size: 15),
+                            label: const Text(
+                              'Start Run',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                          ),
+                          onPressed: () {
+                            SoundHaptics.tap();
+                            los.startMorningRun(demoMode: true);
+                          },
+                          child: const Text(
+                            'Demo Loop',
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
                         ),
                       ],
-                    ),
-                    Positioned(
-                      top: 12,
-                      right: 12,
-                      child: ClayIconButton(
-                        icon: LucideIcons.locateFixed,
-                        tooltip: 'Re-center GPS',
-                        size: 36,
-                        onPressed: () {
-                          SoundHaptics.tap();
-                          los.locateAndRecommendRoutes();
-                          try {
-                            _mapController.move(
-                              LatLng(los.mapLat, los.mapLng),
-                              14.4,
-                            );
-                          } catch (_) {}
-                        },
-                      ),
-                    ),
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.claySurface.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: p.clayBorder),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    )
+                  : Row(
                       children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: los.runActive
-                                ? p.deadline
-                                : (los.hasRealGpsFix ? p.routine : p.warning),
-                            shape: BoxShape.circle,
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                            ),
+                            onPressed: los.toggleRunPause,
+                            icon: Icon(
+                              los.runPaused
+                                  ? LucideIcons.play
+                                  : LucideIcons.pause,
+                              size: 15,
+                            ),
+                            label: Text(
+                              los.runPaused ? 'Resume' : 'Pause',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          los.runActive
-                              ? (los.runIsDemo
-                                  ? 'Simulated Run Active'
-                                  : 'Live GPS Tracking')
-                              : (los.hasRealGpsFix
-                                  ? 'GPS Ready'
-                                  : 'Tap Locate for Real GPS'),
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(fontWeight: FontWeight.w800),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFFC4C02),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                            ),
+                            onPressed: () async {
+                              final saved = await los.finishMorningRun();
+                              if (saved != null && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      saved.distanceMeters >= 50
+                                          ? 'Run saved! ${saved.distanceKm.toStringAsFixed(2)} km · ${RunRouteService.formatPace(saved.paceMinPerKm)}/km'
+                                          : 'Run ended (under 50m not saved).',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(LucideIcons.flag, size: 15),
+                            label: const Text(
+                              'Finish Run',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                ),
-              ],
             ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Live Telemetry & Controls
-        ClayCard(
-          borderRadius: 26,
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _RunMetric(
-                    label: 'DISTANCE',
-                    value: '${los.runDistanceKm.toStringAsFixed(2)} km',
-                    color: p.deadline,
-                  ),
-                  _RunMetric(
-                    label: 'PACE',
-                    value:
-                        '${RunRouteService.formatPace(los.runCurrentPaceMinPerKm)} /km',
-                    color: p.schedule,
-                  ),
-                  _RunMetric(
-                    label: 'TIME',
-                    value: RunRouteService.formatDuration(los.runElapsedSec),
-                    color: p.routine,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (!los.runActive)
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 11,
-                          ),
-                        ),
-                        onPressed: () {
-                          SoundHaptics.tap();
-                          los.startMorningRun(demoMode: false);
-                        },
-                        icon: const Icon(LucideIcons.play, size: 15),
-                        label: const Text(
-                          'Start Run',
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                      ),
-                      onPressed: () {
-                        SoundHaptics.tap();
-                        los.startMorningRun(demoMode: true);
-                      },
-                      child: const Text(
-                        'Demo Loop',
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
-                    ),
-                  ],
-                )
-              else
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 11,
-                          ),
-                        ),
-                        onPressed: los.toggleRunPause,
-                        icon: Icon(
-                          los.runPaused ? LucideIcons.play : LucideIcons.pause,
-                          size: 15,
-                        ),
-                        label: Text(
-                          los.runPaused ? 'Resume' : 'Pause',
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 11,
-                          ),
-                        ),
-                        onPressed: () async {
-                          final saved = await los.finishMorningRun();
-                          if (saved != null && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  saved.distanceMeters >= 50
-                                      ? 'Run saved! ${saved.distanceKm.toStringAsFixed(2)} km · ${RunRouteService.formatPace(saved.paceMinPerKm)}/km'
-                                      : 'Run ended (under 50m not saved).',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                        icon: const Icon(LucideIcons.flag, size: 15),
-                        label: const Text(
-                          'Finish Run',
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-        ),
         const SizedBox(height: 14),
 
         // SMART ROUTE RECOMMENDER (2km · 3km · 5km · 8km · 10km!)
@@ -1461,37 +1882,552 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
   }
 }
 
-class _RunMetric extends StatelessWidget {
-  const _RunMetric({
+class _MapOverlayIconBtn extends StatelessWidget {
+  const _MapOverlayIconBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.darkSurface,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final bool darkSurface;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: darkSurface
+                ? const Color(0xFF16181F).withValues(alpha: 0.88)
+                : Colors.white.withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: darkSurface
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : p.clayBorder,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.14),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: darkSurface ? Colors.white : const Color(0xFF1D1B1A),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MapHeroStat extends StatelessWidget {
+  const _MapHeroStat({
     required this.label,
     required this.value,
-    required this.color,
+    this.highlight = false,
+    this.alignEnd = false,
   });
 
   final String label;
   final String value;
-  final Color color;
+  final bool highlight;
+  final bool alignEnd;
 
   @override
   Widget build(BuildContext context) {
     return Column(
+      crossAxisAlignment:
+          alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontSize: 9.5,
-                color: color,
-                fontWeight: FontWeight.w800,
-              ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.72),
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.25,
+          ),
         ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+        const SizedBox(height: 1),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: TextStyle(
+              color: highlight
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.94),
+              fontSize: highlight ? 17.0 : 14.0,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              height: 1.12,
+            ),
+          ),
         ),
       ],
+    );
+  }
+}
+
+class _FullscreenStravaMapDialog extends StatefulWidget {
+  const _FullscreenStravaMapDialog({
+    required this.los,
+    required this.initialStyle,
+    required this.computeKmMarkers,
+    required this.onStyleChanged,
+  });
+
+  final LifeOsController los;
+  final int initialStyle;
+  final List<(int, LatLng)> Function(List<LatLng>) computeKmMarkers;
+  final ValueChanged<int> onStyleChanged;
+
+  @override
+  State<_FullscreenStravaMapDialog> createState() =>
+      _FullscreenStravaMapDialogState();
+}
+
+class _FullscreenStravaMapDialogState
+    extends State<_FullscreenStravaMapDialog> {
+  final MapController _ctrl = MapController();
+  late int _style;
+
+  @override
+  void initState() {
+    super.initState();
+    _style = widget.initialStyle;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pts = (widget.los.runPoints.length >= 2
+              ? widget.los.runPoints
+              : (widget.los.selectedGuideRoute?.points ?? const []))
+          .map((pt) => LatLng(pt.lat, pt.lng))
+          .toList();
+      if (pts.length >= 2) {
+        try {
+          _ctrl.fitCamera(
+            CameraFit.bounds(
+              bounds: LatLngBounds.fromPoints(pts),
+              padding: const EdgeInsets.fromLTRB(36, 80, 56, 110),
+            ),
+          );
+        } catch (_) {}
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TempoPalette.of(context);
+    final los = widget.los;
+    final String baseTileUrl;
+    final List<String> overlayUrls;
+    final int maxNativeZoom;
+    final bool darkMap;
+    if (_style == 2) {
+      baseTileUrl =
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      overlayUrls = const [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      ];
+      maxNativeZoom = 17;
+      darkMap = true;
+    } else if (_style == 1) {
+      baseTileUrl = p.isDark
+          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+          : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+      overlayUrls = p.isDark
+          ? const []
+          : const [
+              'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            ];
+      maxNativeZoom = 16;
+      darkMap = p.isDark;
+    } else {
+      baseTileUrl = p.isDark
+          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+          : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}';
+      overlayUrls = p.isDark
+          ? const [
+              'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            ]
+          : const [];
+      maxNativeZoom = p.isDark ? 16 : 17;
+      darkMap = p.isDark;
+    }
+
+    const stravaFlame = Color(0xFFFC4C02);
+    const stravaBlaze = Color(0xFFFF5E1A);
+    final mapBg = darkMap ? const Color(0xFF14161B) : const Color(0xFFECEAE3);
+    final casingColor = darkMap
+        ? const Color(0xFF0E1015).withValues(alpha: 0.90)
+        : Colors.white.withValues(alpha: 0.94);
+
+    return Dialog(
+      insetPadding: const EdgeInsets.fromLTRB(12, 24, 12, 24),
+      backgroundColor: Colors.transparent,
+      child: ValueListenableBuilder<int>(
+        valueListenable: los.liveTickNotifier,
+        builder: (context, _, _) {
+          final guidePoints = (los.selectedGuideRoute?.points ?? const [])
+              .map((pt) => LatLng(pt.lat, pt.lng))
+              .toList();
+          final livePoints =
+              los.runPoints.map((pt) => LatLng(pt.lat, pt.lng)).toList();
+          final primaryRoute = livePoints.length >= 2 ? livePoints : guidePoints;
+          final kmMarkers = widget.computeKmMarkers(primaryRoute);
+          final startPin = primaryRoute.isNotEmpty ? primaryRoute.first : null;
+          final guide = los.selectedGuideRoute;
+
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(28),
+            child: Container(
+              height: MediaQuery.sizeOf(context).height * 0.78,
+              color: mapBg,
+              child: Stack(
+                children: [
+                  FlutterMap(
+                    mapController: _ctrl,
+                    options: MapOptions(
+                      initialCenter: LatLng(los.mapLat, los.mapLng),
+                      initialZoom: 14.2,
+                      minZoom: 10.0,
+                      maxZoom: 17.5,
+                      backgroundColor: mapBg,
+                      interactionOptions: const InteractionOptions(
+                        flags: InteractiveFlag.drag |
+                            InteractiveFlag.pinchZoom |
+                            InteractiveFlag.doubleTapZoom,
+                      ),
+                    ),
+                    children: [
+                      TileLayer(
+                        key: ValueKey<String>('fs-$baseTileUrl'),
+                        urlTemplate: baseTileUrl,
+                        maxNativeZoom: maxNativeZoom,
+                        userAgentPackageName: 'app.dotaro.dotaro',
+                      ),
+                      for (final overlay in overlayUrls)
+                        TileLayer(
+                          key: ValueKey<String>('fs-$overlay'),
+                          urlTemplate: overlay,
+                          maxNativeZoom: maxNativeZoom,
+                          userAgentPackageName: 'app.dotaro.dotaro',
+                        ),
+                      if (guidePoints.length >= 2)
+                        PolylineLayer(
+                          polylines: [
+                            if (!los.runActive)
+                              Polyline(
+                                points: guidePoints,
+                                strokeWidth: 9.0,
+                                strokeCap: StrokeCap.round,
+                                color: stravaFlame.withValues(alpha: 0.22),
+                              ),
+                            Polyline(
+                              points: guidePoints,
+                              strokeWidth: los.runActive ? 3.4 : 3.8,
+                              borderStrokeWidth: 1.6,
+                              borderColor: casingColor,
+                              strokeCap: StrokeCap.round,
+                              color: los.runActive
+                                  ? const Color(0xFF38BDF8)
+                                      .withValues(alpha: 0.72)
+                                  : stravaFlame,
+                            ),
+                          ],
+                        ),
+                      if (livePoints.length >= 2)
+                        PolylineLayer(
+                          polylines: [
+                            Polyline(
+                              points: livePoints,
+                              strokeWidth: 12.0,
+                              strokeCap: StrokeCap.round,
+                              color: stravaBlaze.withValues(alpha: 0.30),
+                            ),
+                            Polyline(
+                              points: livePoints,
+                              strokeWidth: 4.6,
+                              borderStrokeWidth: 1.8,
+                              borderColor: Colors.white.withValues(alpha: 0.94),
+                              strokeCap: StrokeCap.round,
+                              color: stravaBlaze,
+                            ),
+                          ],
+                        ),
+                      MarkerLayer(
+                        markers: [
+                          for (final km in kmMarkers)
+                            Marker(
+                              point: km.$2,
+                              width: 30,
+                              height: 18,
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14161C)
+                                        .withValues(alpha: 0.88),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.85),
+                                      width: 1.1,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${km.$1}k',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (startPin != null)
+                            Marker(
+                              point: startPin,
+                              width: 16,
+                              height: 16,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF10B981),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Marker(
+                            point: LatLng(los.mapLat, los.mapLng),
+                            width: 40,
+                            height: 40,
+                            child: Center(
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: (los.runActive
+                                              ? stravaFlame
+                                              : const Color(0xFF2563EB))
+                                          .withValues(alpha: 0.24),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 15,
+                                    height: 15,
+                                    decoration: BoxDecoration(
+                                      color: los.runActive
+                                          ? stravaFlame
+                                          : const Color(0xFF2563EB),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 2.8,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 14,
+                    left: 14,
+                    child: Container(
+                      padding: const EdgeInsets.all(2.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14161C).withValues(alpha: 0.82),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.16),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final opt in const [
+                            (0, 'Terrain'),
+                            (1, 'Clean'),
+                            (2, 'Sat'),
+                          ])
+                            GestureDetector(
+                              onTap: () {
+                                SoundHaptics.tap();
+                                setState(() => _style = opt.$1);
+                                widget.onStyleChanged(opt.$1);
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _style == opt.$1
+                                      ? stravaFlame
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9.5),
+                                ),
+                                child: Text(
+                                  opt.$2,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: _style == opt.$1
+                                        ? Colors.white
+                                        : Colors.white.withValues(alpha: 0.78),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 14,
+                    right: 14,
+                    child: Column(
+                      children: [
+                        _MapOverlayIconBtn(
+                          icon: LucideIcons.x,
+                          tooltip: 'Close fullscreen',
+                          darkSurface: true,
+                          onTap: () => Navigator.of(context).pop(),
+                        ),
+                        const SizedBox(height: 6),
+                        _MapOverlayIconBtn(
+                          icon: LucideIcons.plus,
+                          tooltip: 'Zoom in',
+                          darkSurface: true,
+                          onTap: () {
+                            try {
+                              final c = _ctrl.camera;
+                              _ctrl.move(c.center, (c.zoom + 1.0).clamp(10.0, 18.0));
+                            } catch (_) {}
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        _MapOverlayIconBtn(
+                          icon: LucideIcons.minus,
+                          tooltip: 'Zoom out',
+                          darkSurface: true,
+                          onTap: () {
+                            try {
+                              final c = _ctrl.camera;
+                              _ctrl.move(c.center, (c.zoom - 1.0).clamp(10.0, 18.0));
+                            } catch (_) {}
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(18, 44, 18, 18),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              const Color(0xFF0E1015).withValues(alpha: 0.68),
+                              const Color(0xFF0E1015).withValues(alpha: 0.92),
+                            ],
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            _MapHeroStat(
+                              label: los.runActive
+                                  ? 'Live Run'
+                                  : (guide?.title ?? 'Morning Run'),
+                              value: los.runActive
+                                  ? '${los.runDistanceKm.toStringAsFixed(2)} km'
+                                  : (guide != null
+                                      ? '${guide.distanceKm.toStringAsFixed(1)} km'
+                                      : '0.00 km'),
+                              highlight: true,
+                            ),
+                            const SizedBox(width: 16),
+                            _MapHeroStat(
+                              label: los.runActive
+                                  ? 'Elev'
+                                  : (guide != null ? 'Burn' : 'Elev'),
+                              value: los.runActive
+                                  ? '${los.runElevationGain.round()} m'
+                                  : (guide != null
+                                      ? '~${(guide.distanceKm * 64).round()} kcal'
+                                      : '0 m'),
+                            ),
+                            const Spacer(),
+                            _MapHeroStat(
+                              label: 'Time',
+                              value: los.runActive
+                                  ? RunRouteService.formatDuration(los.runElapsedSec)
+                                  : (guide != null
+                                      ? '~${guide.estimatedMinutes}m'
+                                      : '00:00'),
+                              alignEnd: true,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }

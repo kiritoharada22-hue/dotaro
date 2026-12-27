@@ -76,15 +76,23 @@ import WidgetKit
       } else if lower.contains("birthday") {
         badge = "BIRTHDAY"
         accent = "amber"
-        kind = "alert"
+        kind = "birthday"
       } else if lower.contains("hydration") || lower.contains("water") {
         badge = "HYDRATION"
         accent = "teal"
-        kind = "alert"
+        kind = "hydration"
       } else if lower.contains("sleep") || lower.contains("bedtime") {
         badge = "SLEEP WATCH"
         accent = "indigo"
-        kind = "alert"
+        kind = "sleep_watch"
+      } else if lower.contains("study") || lower.contains("flashcard") {
+        badge = "STUDY REVIEW"
+        accent = "indigo"
+        kind = "study"
+      } else if lower.contains("d-day") || lower.contains("countdown") {
+        badge = "D-DAY"
+        accent = "terracotta"
+        kind = "countdown"
       } else if lower.contains("due") || lower.contains("deadline") {
         badge = "DEADLINE"
         accent = "terracotta"
@@ -111,9 +119,12 @@ import WidgetKit
 
       Task {
         if let existing = Activity<DotaroActivityAttributes>.activities.first {
-          // Only elevate if not interrupting an active GPS run or Focus session
+          // Only elevate if not interrupting an active GPS run, Gym rest, or Focus session
           let activeKind = existing.content.state.kind
-          if activeKind == "alert" || activeKind == "bill" || activeKind == "pinned" {
+          let replaceable: Set<String> = [
+            "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "pinned"
+          ]
+          if replaceable.contains(activeKind) {
             await existing.update(activityContent)
           }
         } else {
@@ -173,6 +184,12 @@ import WidgetKit
         self?.handleAudioCall(call: call, result: result)
       }
       self.audioChannel = audio
+
+      DotaroAudioEngine.shared.onStreamStateChanged = { [weak self] state in
+        DispatchQueue.main.async {
+          self?.audioChannel?.invokeMethod("onStreamState", arguments: state)
+        }
+      }
     }
   }
 

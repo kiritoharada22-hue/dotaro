@@ -604,9 +604,25 @@ class ItemDetailScreen extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               onTap: () async {
-                                final uri = Uri.tryParse(link.url);
-                                if (uri != null) {
-                                  await launchUrl(uri);
+                                final raw = link.url.trim();
+                                final normalized = raw.contains('://')
+                                    ? raw
+                                    : 'https://$raw';
+                                final uri = Uri.tryParse(normalized);
+                                if (uri == null) return;
+                                try {
+                                  await launchUrl(
+                                    uri,
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Could not open link.'),
+                                      ),
+                                    );
+                                  }
                                 }
                               },
                             ),
