@@ -883,7 +883,7 @@ class _FocusScreenState extends State<FocusScreen> {
               Icon(LucideIcons.volume1, size: 15, color: p.textMuted),
               Expanded(
                 child: Slider(
-                  value: ctrl.settings.ambientVolume,
+                  value: ctrl.settings.ambientVolume.clamp(0.0, 1.0),
                   min: 0.0,
                   max: 1.0,
                   activeColor: p.isDark ? accent : p.textPrimary,

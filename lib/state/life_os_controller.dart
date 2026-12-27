@@ -64,6 +64,17 @@ class LifeOsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Active segment inside `Life -> Fitness` (`0 = Gym`, `1 = Run GPS`, `2 = HIIT`).
+  int _fitnessSegment = 0;
+  int get fitnessSegment => _fitnessSegment;
+
+  void setFitnessSegment(int segment) {
+    final clamped = segment.clamp(0, 2);
+    if (_fitnessSegment == clamped) return;
+    _fitnessSegment = clamped;
+    notifyListeners();
+  }
+
   // =========================================================================
   // PERSISTED STATE
   // =========================================================================
@@ -2792,7 +2803,11 @@ class LifeOsController extends ChangeNotifier {
         navigateTo(DotaroWorld.focus, subtab: 'Rituals');
       case 'life' || 'fuel':
         navigateTo(DotaroWorld.life, subtab: 'Fuel');
-      case 'fitness' || 'run' || 'gym_rest':
+      case 'run':
+        _fitnessSegment = 1;
+        navigateTo(DotaroWorld.life, subtab: 'Fitness');
+      case 'fitness' || 'gym_rest':
+        _fitnessSegment = 0;
         navigateTo(DotaroWorld.life, subtab: 'Fitness');
       case 'rest' || 'sleep_check' || 'sleep_active':
         navigateTo(DotaroWorld.life, subtab: 'Rest');

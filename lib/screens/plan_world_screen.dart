@@ -337,8 +337,8 @@ class _GoalsAndWheelTab extends StatelessWidget {
     final p = TempoPalette.of(context);
     final los = controller.lifeOs;
     final scores = los.computeLifeBalanceScores(
-      focusMinutesLast7d: controller.lifetimeFocusMinutes,
-      routineRate: 0.72,
+      focusMinutesLast7d: controller.focusMinutesLast7Days,
+      routineRate: controller.routineCompletionRateLast7Days,
     );
 
     return ListView(
@@ -454,9 +454,28 @@ class _GoalsAndWheelTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 6),
-        SizedBox(
-          height: 108,
-          child: ListView.separated(
+        if (los.countdowns.isEmpty)
+          ClayCard(
+            borderRadius: 22,
+            padding: const EdgeInsets.all(14),
+            onTap: () => _showAddCountdownDialog(context),
+            child: Row(
+              children: [
+                Icon(LucideIcons.calendarHeart, size: 18, color: p.schedule),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'No D-Days pinned yet — tap + Add D-Day for trips, exams, or race day.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          SizedBox(
+            height: 108,
+            child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: los.countdowns.length,
             separatorBuilder: (_, _) => const SizedBox(width: 10),
@@ -538,7 +557,26 @@ class _GoalsAndWheelTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 6),
-        for (final g in los.goals)
+        if (los.goals.isEmpty)
+          ClayCard(
+            borderRadius: 22,
+            padding: const EdgeInsets.all(14),
+            onTap: () => _showAddGoalDialog(context),
+            child: Row(
+              children: [
+                Icon(LucideIcons.target, size: 18, color: p.deadline),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'No goals yet — tap + New Goal to map your milestones across the 6 life pillars.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final g in los.goals)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: ClayCard(
@@ -663,7 +701,7 @@ class _GoalsAndWheelTab extends StatelessWidget {
                   Slider(
                     min: 1,
                     max: 365,
-                    value: daysOut.toDouble(),
+                    value: daysOut.clamp(1, 365).toDouble(),
                     onChanged: (v) => setS(() => daysOut = v.round()),
                   ),
                 ],

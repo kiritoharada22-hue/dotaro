@@ -33,6 +33,10 @@ import WidgetKit
   ) -> Bool {
     if url.scheme?.lowercased() == "dotaro", let host = url.host, !host.isEmpty {
       DotaroSharedStore.setPendingDeepLink(host)
+      NotificationCenter.default.post(
+        name: Notification.Name("DotaroDeepLinkReceived"),
+        object: host
+      )
     }
     return super.application(app, open: url, options: options)
   }
@@ -139,6 +143,18 @@ import WidgetKit
         self?.handleLiveActivityCall(call: call, result: result)
       }
       self.liveActivityChannel = channel
+
+      // Push warm-resume dotaro:// widget & Dynamic Island taps straight to Flutter
+      // so iOS SceneDelegate timing never races with AppLifecycleState.resumed!
+      NotificationCenter.default.addObserver(
+        forName: Notification.Name("DotaroDeepLinkReceived"),
+        object: nil,
+        queue: .main
+      ) { [weak self] notif in
+        guard let host = notif.object as? String, !host.isEmpty else { return }
+        _ = DotaroSharedStore.drainPendingDeepLink()
+        self?.liveActivityChannel?.invokeMethod("onDeepLink", arguments: host)
+      }
 
       let widgetChannel = FlutterMethodChannel(
         name: "app.dotaro/widget_sync",

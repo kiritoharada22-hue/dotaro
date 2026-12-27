@@ -252,6 +252,7 @@ class _PorcelainNotesTab extends StatelessWidget {
     final checksCtrl = TextEditingController();
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Porcelain Note'),
         content: SingleChildScrollView(
@@ -420,7 +421,7 @@ class _MoneySpacesTab extends StatelessWidget {
                 children: [
                   Expanded(
                     child: ClayButton(
-                      label: 'Log Expense',
+                      label: 'Expense',
                       icon: LucideIcons.plus,
                       color: const Color(0xFF249BB3),
                       compact: true,
@@ -431,7 +432,7 @@ class _MoneySpacesTab extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: ClayButton(
-                      label: 'Add Bill Due',
+                      label: 'Add Bill',
                       icon: LucideIcons.calendarClock,
                       color: p.deadline,
                       compact: true,
@@ -941,6 +942,7 @@ class _MoneySpacesTab extends StatelessWidget {
     const symbols = ['\$', 'Rp', '€', '£', '¥', 'S\$', 'RM'];
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Budget & Currency'),
@@ -1014,6 +1016,7 @@ class _MoneySpacesTab extends StatelessWidget {
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Add Bill Deadline'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 8),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1054,7 +1057,7 @@ class _MoneySpacesTab extends StatelessWidget {
                       firstDate: DateTime.now().subtract(const Duration(days: 30)),
                       lastDate: DateTime.now().add(const Duration(days: 1095)),
                     );
-                    if (picked != null) {
+                    if (picked != null && ctx.mounted) {
                       setS(() => dueDate = DateTime(
                             picked.year,
                             picked.month,
@@ -1083,23 +1086,44 @@ class _MoneySpacesTab extends StatelessWidget {
                       )
                       .toList(),
                 ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Repeats monthly'),
-                  value: recurringMonthly,
-                  onChanged: (v) => setS(() => recurringMonthly = v),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Repeats monthly',
+                        style: Theme.of(ctx).textTheme.bodyMedium,
+                      ),
+                    ),
+                    Switch.adaptive(
+                      value: recurringMonthly,
+                      onChanged: (v) => setS(() => recurringMonthly = v),
+                    ),
+                  ],
                 ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Sync to Today Deadlines & Alerts'),
-                  subtitle: const Text(
-                    'Adds push reminders & shows on Countdown widget',
-                  ),
-                  value: syncToDeadlines,
-                  onChanged: (v) => setS(() => syncToDeadlines = v),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Sync to Deadlines & Alerts',
+                            style: Theme.of(ctx).textTheme.bodyMedium,
+                          ),
+                          Text(
+                            'Adds Dynamic Island & Countdown alerts',
+                            style: Theme.of(ctx).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch.adaptive(
+                      value: syncToDeadlines,
+                      onChanged: (v) => setS(() => syncToDeadlines = v),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1161,8 +1185,10 @@ class _MoneySpacesTab extends StatelessWidget {
         ),
       ),
     ).whenComplete(() {
-      titleCtrl.dispose();
-      amtCtrl.dispose();
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        amtCtrl.dispose();
+      });
     });
   }
 
@@ -1249,8 +1275,10 @@ class _MoneySpacesTab extends StatelessWidget {
         ),
       ),
     ).whenComplete(() {
-      titleCtrl.dispose();
-      amtCtrl.dispose();
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        amtCtrl.dispose();
+      });
     });
   }
 
@@ -1259,6 +1287,7 @@ class _MoneySpacesTab extends StatelessWidget {
     final targetCtrl = TextEditingController(text: '500');
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Savings Jar'),
         content: Column(
@@ -1305,6 +1334,7 @@ class _MoneySpacesTab extends StatelessWidget {
     final dayCtrl = TextEditingController(text: '1');
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Add Subscription'),
         content: Column(
@@ -1621,6 +1651,7 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
     final pagesCtrl = TextEditingController(text: '12');
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: Text('Finished reading "${item.title}"?'),
         content: TextField(
@@ -1655,6 +1686,7 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
     var cat = ShelfCategory.book;
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Add to Shelf'),
@@ -1838,6 +1870,7 @@ class _CirclePeopleTab extends StatelessWidget {
     final giftCtrl = TextEditingController();
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Add to Circle'),
         content: SingleChildScrollView(

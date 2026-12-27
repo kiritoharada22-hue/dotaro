@@ -15,6 +15,20 @@ class LiveActivityService {
   static bool get _isIosDevice =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
+  /// Registers a live warm-resume handler for `dotaro://` URLs pushed directly
+  /// by iOS `SceneDelegate` / `AppDelegate` (eliminates UserDefaults race on iOS 16–18!).
+  static void setDeepLinkHandler(void Function(String host)? handler) {
+    if (!_isIosDevice) return;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onDeepLink') {
+        final host = call.arguments as String?;
+        if (host != null && host.isNotEmpty) {
+          handler?.call(host);
+        }
+      }
+    });
+  }
+
   static Future<bool> isSupported() async {
     if (!_isIosDevice) return false;
     try {

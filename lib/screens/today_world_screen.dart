@@ -113,10 +113,12 @@ class _TodayGlanceStrip extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: _GlanceMiniTile(
-              eyebrow: 'SPEND',
+              eyebrow: los.dueSoonBillsCount > 0 ? 'BILLS' : 'SPEND',
               value: '$cur${los.todaySpend.toStringAsFixed(0)}',
-              sub: '/ $cur${los.prefs.dailyBudget.toStringAsFixed(0)}',
-              color: p.routine,
+              sub: los.dueSoonBillsCount > 0
+                  ? '${los.dueSoonBillsCount} due soon'
+                  : '/ $cur${los.prefs.dailyBudget.toStringAsFixed(0)}',
+              color: los.dueSoonBillsCount > 0 ? p.deadline : p.routine,
               onTap: () => los.navigateTo(DotaroWorld.vault, subtab: 'Money'),
             ),
           ),

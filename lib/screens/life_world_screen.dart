@@ -74,11 +74,11 @@ class _FitnessStudioTab extends StatefulWidget {
 }
 
 class _FitnessStudioTabState extends State<_FitnessStudioTab> {
-  int _mode = 0; // 0 = Gym, 1 = Run GPS, 2 = HIIT
-
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
+    final los = widget.controller.lifeOs;
+    final mode = los.fitnessSegment;
     return Column(
       children: [
         Padding(
@@ -101,10 +101,9 @@ class _FitnessStudioTabState extends State<_FitnessStudioTab> {
                     child: GestureDetector(
                       onTap: () {
                         SoundHaptics.tap();
-                        setState(() => _mode = item.$1);
-                        if (item.$1 == 1 &&
-                            widget.controller.lifeOs.recommendedRoutes.isEmpty) {
-                          widget.controller.lifeOs.locateAndRecommendRoutes();
+                        los.setFitnessSegment(item.$1);
+                        if (item.$1 == 1 && los.recommendedRoutes.isEmpty) {
+                          los.locateAndRecommendRoutes();
                         }
                       },
                       child: AnimatedContainer(
@@ -114,7 +113,7 @@ class _FitnessStudioTabState extends State<_FitnessStudioTab> {
                           horizontal: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: _mode == item.$1
+                          color: mode == item.$1
                               ? p.claySurface
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(14),
@@ -127,7 +126,7 @@ class _FitnessStudioTabState extends State<_FitnessStudioTab> {
                               Icon(
                                 item.$3,
                                 size: 13,
-                                color: _mode == item.$1
+                                color: mode == item.$1
                                     ? p.deadline
                                     : p.textMuted,
                               ),
@@ -139,7 +138,7 @@ class _FitnessStudioTabState extends State<_FitnessStudioTab> {
                                     .textTheme
                                     .labelMedium
                                     ?.copyWith(
-                                      color: _mode == item.$1
+                                      color: mode == item.$1
                                           ? p.textPrimary
                                           : p.textMuted,
                                       fontWeight: FontWeight.w700,
@@ -156,7 +155,7 @@ class _FitnessStudioTabState extends State<_FitnessStudioTab> {
           ),
         ),
         Expanded(
-          child: switch (_mode) {
+          child: switch (mode) {
             1 => _StravaGpsRunView(controller: widget.controller),
             2 => _HiitTimerView(controller: widget.controller),
             _ => _GymStudioView(controller: widget.controller),
@@ -583,6 +582,7 @@ class _GymStudioView extends StatelessWidget {
     var muscle = 'Chest';
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Add Exercise'),
@@ -631,6 +631,7 @@ class _GymStudioView extends StatelessWidget {
     final exCtrl = TextEditingController(text: 'Bench Press, Rows, Squats');
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Workout Split'),
         content: Column(
@@ -701,6 +702,7 @@ class _GymStudioView extends StatelessWidget {
     final ctrl = TextEditingController();
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: Text('Log Weight (${useLbs ? 'lb' : 'kg'})'),
         content: TextField(
@@ -934,6 +936,12 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
   double? _lastLng;
   String? _lastRouteId;
 
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
   void _syncMapCamera(LifeOsController los) {
     final route = los.selectedGuideRoute;
     final routeChanged = route?.id != _lastRouteId && route != null && route.points.length >= 2;
@@ -958,10 +966,12 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
     } else if (posChanged) {
       _lastLat = los.mapLat;
       _lastLng = los.mapLng;
+      final keepUserZoom = los.runActive;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         try {
-          _mapController.move(LatLng(los.mapLat, los.mapLng), 14.3);
+          final targetZoom = keepUserZoom ? _mapController.camera.zoom : 14.3;
+          _mapController.move(LatLng(los.mapLat, los.mapLng), targetZoom);
         } catch (_) {}
       });
     }
@@ -1173,6 +1183,12 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                   children: [
                     Expanded(
                       child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                        ),
                         onPressed: () {
                           SoundHaptics.tap();
                           los.startMorningRun(demoMode: false);
@@ -1181,12 +1197,18 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                         label: const Text(
                           'Start Run',
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          softWrap: false,
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                      ),
                       onPressed: () {
                         SoundHaptics.tap();
                         los.startMorningRun(demoMode: true);
@@ -1194,7 +1216,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                       child: const Text(
                         'Demo Loop',
                         maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        softWrap: false,
                       ),
                     ),
                   ],
@@ -1204,17 +1226,33 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                        ),
                         onPressed: los.toggleRunPause,
                         icon: Icon(
                           los.runPaused ? LucideIcons.play : LucideIcons.pause,
                           size: 15,
                         ),
-                        label: Text(los.runPaused ? 'Resume' : 'Pause'),
+                        label: Text(
+                          los.runPaused ? 'Resume' : 'Pause',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                        ),
                         onPressed: () async {
                           final saved = await los.finishMorningRun();
                           if (saved != null && context.mounted) {
@@ -1230,7 +1268,11 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                           }
                         },
                         icon: const Icon(LucideIcons.flag, size: 15),
-                        label: const Text('Finish Run'),
+                        label: const Text(
+                          'Finish Run',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
                       ),
                     ),
                   ],
@@ -1911,6 +1953,7 @@ class _FuelTab extends StatelessWidget {
     final g = TextEditingController();
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Log Protein'),
         content: Column(
@@ -2044,6 +2087,7 @@ class _RhythmAndCleanStreaksTab extends StatelessWidget {
     final ctrl = TextEditingController();
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Clean Streak'),
         content: TextField(
@@ -2611,18 +2655,22 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                   value: cfg.enabled,
                   onChanged: (v) => setS(() => cfg = cfg.copyWith(enabled: v)),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Text(
                   'Bedtime window: ${_fmtHour(cfg.windowStartHour)} → ${_fmtHour(cfg.windowEndHour)}',
                   style: Theme.of(ctx).textTheme.labelMedium,
                 ),
+                const SizedBox(height: 14),
                 Row(
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        initialValue: cfg.windowStartHour,
+                        initialValue: const [20, 21, 22, 23, 0, 1]
+                                .contains(cfg.windowStartHour)
+                            ? cfg.windowStartHour
+                            : 22,
                         decoration: const InputDecoration(labelText: 'Start'),
-                        items: [20, 21, 22, 23, 0, 1]
+                        items: const [20, 21, 22, 23, 0, 1]
                             .map((h) => DropdownMenuItem(
                                 value: h, child: Text(_fmtHour(h))))
                             .toList(),
@@ -2636,9 +2684,12 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        initialValue: cfg.windowEndHour,
+                        initialValue: const [5, 6, 7, 8, 9, 10, 11]
+                                .contains(cfg.windowEndHour)
+                            ? cfg.windowEndHour
+                            : 8,
                         decoration: const InputDecoration(labelText: 'End'),
-                        items: [5, 6, 7, 8, 9, 10, 11]
+                        items: const [5, 6, 7, 8, 9, 10, 11]
                             .map((h) => DropdownMenuItem(
                                 value: h, child: Text(_fmtHour(h))))
                             .toList(),
@@ -2700,7 +2751,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                   min: 5.5,
                   max: 10.0,
                   divisions: 9,
-                  value: cfg.targetSleepHours,
+                  value: cfg.targetSleepHours.clamp(5.5, 10.0),
                   onChanged: (v) =>
                       setS(() => cfg = cfg.copyWith(targetSleepHours: v)),
                 ),
@@ -2738,6 +2789,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
 
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('New Custom Auto-Tracker'),
@@ -2833,6 +2885,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
     var isMorning = true;
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Add Care / Supplement'),

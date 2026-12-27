@@ -1256,6 +1256,12 @@ void main() {
       los.routeDeepLink('sleep_check');
       expect(los.activeWorld.key, 'life');
       expect(los.activeSubtabFor(los.activeWorld), 'Rest');
+      los.routeDeepLink('run');
+      expect(los.activeWorld.key, 'life');
+      expect(los.activeSubtabFor(los.activeWorld), 'Fitness');
+      expect(los.fitnessSegment, 1);
+      los.routeDeepLink('gym_rest');
+      expect(los.fitnessSegment, 0);
 
       // 6. Custom Auto-Confirm Tracker ("Power Nap")
       await los.addCustomIdleTracker(
@@ -1359,9 +1365,12 @@ void main() {
       expect(appDelegateSwift, contains('willPresent notification'));
       expect(appDelegateSwift, contains('presentNotificationOnDynamicIsland'));
       expect(appDelegateSwift, contains('safeDynamicIslandAlerts'));
+      expect(appDelegateSwift, contains('DotaroDeepLinkReceived'));
+      expect(appDelegateSwift, contains('onDeepLink'));
 
       final sceneDelegateSwift = File('ios/Runner/SceneDelegate.swift').readAsStringSync();
       expect(sceneDelegateSwift, contains('setPendingDeepLink'));
+      expect(sceneDelegateSwift, contains('DotaroDeepLinkReceived'));
 
       final bundleSwift = File('ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift').readAsStringSync();
       expect(bundleSwift, contains('gym_rest'));
@@ -1375,6 +1384,33 @@ void main() {
       final siriSwift = File('ios/Runner/DotaroAppIntents.swift').readAsStringSync();
       expect(siriSwift, contains('LogWaterSiriIntent'));
       expect(siriSwift, contains('StartMorningRunSiriIntent'));
+    });
+
+    test('Atomic setFocusSoundscape persists volume & mode without muting when Pomodoro is paused', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(ctrl.focusRunning, isFalse);
+      await ctrl.setFocusSoundscape(
+        FocusSoundscape.rain,
+        previewNow: true,
+        volume: 0.72,
+      );
+      expect(ctrl.focusSoundscape, FocusSoundscape.rain);
+      expect(ctrl.settings.ambientVolume, closeTo(0.72, 0.001));
+
+      await ctrl.setFocusSoundscape(
+        FocusSoundscape.off,
+        previewNow: true,
+        volume: 0.0,
+      );
+      expect(ctrl.focusSoundscape, FocusSoundscape.off);
+      expect(ctrl.settings.ambientVolume, closeTo(0.0, 0.001));
     });
   });
 }

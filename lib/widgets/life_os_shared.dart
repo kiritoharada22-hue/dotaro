@@ -115,6 +115,7 @@ class WorldStudioHeader extends StatelessWidget {
                   MaterialPageRoute<void>(
                     builder: (_) => Scaffold(
                       body: AmbientMeshBackground(
+                        livingSky: controller.lifeOs.prefs.livingSkyEnabled,
                         child: SafeArea(
                           child: Column(
                             children: [
@@ -862,8 +863,8 @@ class _SundayWeeklyReviewSheetState extends State<SundayWeeklyReviewSheet> {
     final p = TempoPalette.of(context);
     final los = widget.controller.lifeOs;
     final scores = los.computeLifeBalanceScores(
-      focusMinutesLast7d: widget.controller.lifetimeFocusMinutes,
-      routineRate: 0.72,
+      focusMinutesLast7d: widget.controller.focusMinutesLast7Days,
+      routineRate: widget.controller.routineCompletionRateLast7Days,
     );
 
     return Container(

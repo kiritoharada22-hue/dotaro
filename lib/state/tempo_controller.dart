@@ -86,6 +86,34 @@ class TempoController extends ChangeNotifier {
   int get lifetimeFocusMinutes =>
       _focusSessions.fold<int>(0, (sum, s) => sum + s.durationMinutes);
 
+  int get focusMinutesLast7Days {
+    final cutoff = DateTime.now().subtract(const Duration(days: 7));
+    return _focusSessions
+        .where((s) => s.startedAt.isAfter(cutoff))
+        .fold<int>(0, (sum, s) => sum + s.durationMinutes);
+  }
+
+  double get routineCompletionRateLast7Days {
+    final routines = _items
+        .where((i) => !i.isDeleted && i.type == ItemType.routine)
+        .toList();
+    if (routines.isEmpty) return 0.0;
+    final cells = StreakEngine.buildHeatmap(
+      routines: routines,
+      completions: _completions,
+      today: DateTime.now(),
+      days: 7,
+    );
+    var done = 0;
+    var total = 0;
+    for (final c in cells) {
+      done += c.doneCount;
+      total += c.totalCount;
+    }
+    if (total == 0) return 0.0;
+    return (done / total).clamp(0.0, 1.0);
+  }
+
   int get firedVesselsCount =>
       _focusSessions.where((s) => s.completed).length;
 
@@ -306,13 +334,22 @@ class TempoController extends ChangeNotifier {
     await LiveActivityService.endAll();
   }
 
-  Future<void> setFocusSoundscape(FocusSoundscape mode,
-      {bool previewNow = false}) async {
-    await updateSettings(settings.copyWith(focusSoundscape: mode.key));
+  Future<void> setFocusSoundscape(
+    FocusSoundscape mode, {
+    bool previewNow = false,
+    double? volume,
+  }) async {
+    final vol = (volume ?? settings.ambientVolume).clamp(0.0, 1.0);
+    await updateSettings(
+      settings.copyWith(
+        focusSoundscape: mode.key,
+        ambientVolume: vol,
+      ),
+    );
     AmbientSoundService.setSoundscape(
       mode,
       playing: focusRunning || previewNow,
-      volume: settings.ambientVolume,
+      volume: vol,
     );
   }
 
@@ -721,6 +758,7 @@ class TempoController extends ChangeNotifier {
     _focusPresetIndex = settings.pomodoroWorkMinutes >= 45 ? 1 : 0;
 
     lifeOs.onDataMutated = _scheduleSyncOutputs;
+    LiveActivityService.setDeepLinkHandler(lifeOs.routeDeepLink);
     await lifeOs.initialize();
 
     // Register action handler BEFORE initializing notifications so cold-start callbacks never drop!

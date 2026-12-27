@@ -582,6 +582,7 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                   ),
 
                 // 4. Independently-listening Live Session Mini-Pill (ticks 1s with 0 shell rebuilds!)
+                // Context-aware: hides a session's mini-pill when you are already viewing its live screen!
                 if (!_crescentOpen)
                   ListenableBuilder(
                     listenable: Listenable.merge([
@@ -591,12 +592,28 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                       los.liveTickNotifier,
                     ]),
                     builder: (context, _) {
-                      final hasLiveSession = los.activeIdleSession != null ||
-                          los.runActive ||
-                          los.hasActiveGymRest ||
-                          los.activeRitual != null ||
-                          widget.controller.focusHasActiveSession;
-                      if (!hasLiveSession) return const SizedBox.shrink();
+                      final activeSub = los.activeSubtabFor(activeWorld);
+                      final showIdle = los.activeIdleSession != null &&
+                          !(activeWorld == DotaroWorld.life && activeSub == 'Rest');
+                      final showRun = los.runActive &&
+                          !(activeWorld == DotaroWorld.life &&
+                              activeSub == 'Fitness' &&
+                              los.fitnessSegment == 1);
+                      final showGymRest = los.hasActiveGymRest &&
+                          !(activeWorld == DotaroWorld.life &&
+                              activeSub == 'Fitness' &&
+                              los.fitnessSegment == 0);
+                      final showRitual = los.activeRitual != null &&
+                          !(activeWorld == DotaroWorld.focus && activeSub == 'Rituals');
+                      final showFocus = widget.controller.focusHasActiveSession &&
+                          !(activeWorld == DotaroWorld.focus && activeSub == 'Timer');
+                      if (!showIdle &&
+                          !showRun &&
+                          !showGymRest &&
+                          !showRitual &&
+                          !showFocus) {
+                        return const SizedBox.shrink();
+                      }
                       return Positioned(
                         left: 0,
                         right: 0,
@@ -606,6 +623,10 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                           child: Center(
                             child: _UnifiedLiveSessionPill(
                               controller: widget.controller,
+                              showIdle: showIdle,
+                              showRun: showRun,
+                              showGymRest: showGymRest,
+                              showRitual: showRitual,
                             ),
                           ),
                         ),
@@ -658,9 +679,19 @@ class _TempoHomeShellState extends State<TempoHomeShell>
 /// Persistent compact floating clay pill displaying whichever live session is
 /// currently ticking: GPS Morning Run, Gym Auto-Rest, Chained Ritual, or Focus.
 class _UnifiedLiveSessionPill extends StatelessWidget {
-  const _UnifiedLiveSessionPill({required this.controller});
+  const _UnifiedLiveSessionPill({
+    required this.controller,
+    this.showIdle = true,
+    this.showRun = true,
+    this.showGymRest = true,
+    this.showRitual = true,
+  });
 
   final TempoController controller;
+  final bool showIdle;
+  final bool showRun;
+  final bool showGymRest;
+  final bool showRitual;
 
   String _fmt(int secs) {
     final m = (secs ~/ 60).toString().padLeft(2, '0');
@@ -674,7 +705,7 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     final los = controller.lifeOs;
 
     // Priority 0: Live Sleep / Custom Dynamic Island Check-In or Active Tracking
-    if (los.activeIdleSession != null) {
+    if (showIdle && los.activeIdleSession != null) {
       final s = los.activeIdleSession!;
       final now = DateTime.now();
       final col = Color(s.accentHex);
@@ -728,14 +759,17 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     }
 
     // Priority 1: Live GPS Morning Run
-    if (los.runActive) {
+    if (showRun && los.runActive) {
       return ClayCard(
         borderRadius: 24,
         surfaceColor: p.routineCard,
         accentColor: p.routine,
         elevation: 0.9,
         padding: const EdgeInsets.fromLTRB(14, 7, 10, 7),
-        onTap: () => los.navigateTo(DotaroWorld.life, subtab: 'Fitness'),
+        onTap: () {
+          los.setFitnessSegment(1);
+          los.navigateTo(DotaroWorld.life, subtab: 'Fitness');
+        },
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -768,14 +802,17 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     }
 
     // Priority 2: Gym Auto-Rest Timer
-    if (los.hasActiveGymRest) {
+    if (showGymRest && los.hasActiveGymRest) {
       return ClayCard(
         borderRadius: 24,
         surfaceColor: p.scheduleCard,
         accentColor: p.schedule,
         elevation: 0.9,
         padding: const EdgeInsets.fromLTRB(14, 7, 10, 7),
-        onTap: () => los.navigateTo(DotaroWorld.life, subtab: 'Fitness'),
+        onTap: () {
+          los.setFitnessSegment(0);
+          los.navigateTo(DotaroWorld.life, subtab: 'Fitness');
+        },
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -801,7 +838,7 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     }
 
     // Priority 3: Chained Ritual Player
-    if (los.activeRitual != null) {
+    if (showRitual && los.activeRitual != null) {
       final r = los.activeRitual!;
       return ClayCard(
         borderRadius: 24,

@@ -25,5 +25,9 @@ class SceneDelegate: FlutterSceneDelegate {
       return
     }
     DotaroSharedStore.setPendingDeepLink(host)
+    NotificationCenter.default.post(
+      name: Notification.Name("DotaroDeepLinkReceived"),
+      object: host
+    )
   }
 }

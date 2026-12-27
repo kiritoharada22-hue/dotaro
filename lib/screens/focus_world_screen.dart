@@ -157,8 +157,7 @@ class _FocusAudioStudioTab extends StatelessWidget {
     final mode = rain >= brown && rain >= drone
         ? FocusSoundscape.rain
         : (brown >= drone ? FocusSoundscape.brown : FocusSoundscape.drone);
-    controller.setFocusSoundscape(mode);
-    AmbientSoundService.setSoundscape(mode, playing: true, volume: peak);
+    controller.setFocusSoundscape(mode, previewNow: true, volume: peak);
   }
 
   @override
@@ -254,7 +253,7 @@ class _MixerRow extends StatelessWidget {
         ),
         Expanded(
           child: Slider(
-            value: value,
+            value: value.clamp(0.0, 1.0),
             activeColor: color,
             onChanged: onChanged,
           ),
@@ -694,6 +693,7 @@ class _StudyFlashcardsTabState extends State<_StudyFlashcardsTab> {
     final backCtrl = TextEditingController();
     showDialog<void>(
       context: context,
+      useRootNavigator: false,
       builder: (ctx) => AlertDialog(
         title: const Text('New Flashcard'),
         content: Column(
