@@ -397,15 +397,15 @@ class WidgetSyncService {
 
       await HomeWidget.updateWidget(
         androidName: 'TempoTodayWidgetProvider',
-        iOSName: 'TempoTodayWidget',
+        iOSName: 'DotaroTodayWidget',
       );
       await HomeWidget.updateWidget(
         androidName: 'TempoCountdownWidgetProvider',
-        iOSName: 'TempoCountdownWidget',
+        iOSName: 'DotaroCountdownWidget',
       );
       await HomeWidget.updateWidget(
         androidName: 'TempoChecklistWidgetProvider',
-        iOSName: 'TempoChecklistWidget',
+        iOSName: 'DotaroChecklistWidget',
       );
 
       // Schedule automatic widget refresh right at the top deadline's due instant

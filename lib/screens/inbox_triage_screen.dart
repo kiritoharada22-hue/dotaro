@@ -9,6 +9,7 @@ import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
+import 'item_detail_screen.dart';
 
 /// Things 3 / ADHD-friendly Brain Dump Inbox + One-at-a-Time Ceramic Triage:
 /// Capture undated thoughts in 2 seconds, then calmly triage ONE card at a time
@@ -307,17 +308,51 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
                                         compact: true,
                                         onPressed: () async {
                                           SoundHaptics.checkDone();
-                                          final slot = DateTime(
-                                            today.year,
-                                            today.month,
-                                            today.day,
-                                            (now.hour + 1).clamp(9, 21),
-                                            0,
-                                          );
+                                          final DateTime slot;
+                                          if (now.hour >= 21) {
+                                            final bump = now.add(
+                                              const Duration(minutes: 30),
+                                            );
+                                            final lateCap = DateTime(
+                                              today.year,
+                                              today.month,
+                                              today.day,
+                                              23,
+                                              55,
+                                            );
+                                            slot = bump.isAfter(lateCap)
+                                                ? lateCap
+                                                : bump;
+                                          } else {
+                                            slot = DateTime(
+                                              today.year,
+                                              today.month,
+                                              today.day,
+                                              (now.hour + 1).clamp(9, 21),
+                                              0,
+                                            );
+                                          }
                                           await widget.controller
                                               .triageInboxItem(
                                             current,
                                             scheduleStart: slot,
+                                          );
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .clearSnackBars();
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Scheduled "${current.title}" for today at ${DateFormat('HH:mm').format(slot)}.',
+                                              ),
+                                              action: SnackBarAction(
+                                                label: 'Undo',
+                                                onPressed: () => widget
+                                                    .controller
+                                                    .saveItem(current),
+                                              ),
+                                            ),
                                           );
                                         },
                                       ),
@@ -343,6 +378,23 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
                                             current,
                                             dueAt: due,
                                           );
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .clearSnackBars();
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Moved "${current.title}" to tomorrow.',
+                                              ),
+                                              action: SnackBarAction(
+                                                label: 'Undo',
+                                                onPressed: () => widget
+                                                    .controller
+                                                    .saveItem(current),
+                                              ),
+                                            ),
+                                          );
                                         },
                                       ),
                                     ),
@@ -362,7 +414,7 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
                                             _pickCustomDateTime(current),
                                       ),
                                     ),
-                                    const SizedBox(width: 10),
+                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: ClayButton(
                                         label: 'Archive',
@@ -377,8 +429,53 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
                                             current,
                                             archive: true,
                                           );
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .clearSnackBars();
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Archived "${current.title}".',
+                                              ),
+                                              action: SnackBarAction(
+                                                label: 'Undo',
+                                                onPressed: () => widget
+                                                    .controller
+                                                    .saveItem(current),
+                                              ),
+                                            ),
+                                          );
                                         },
                                       ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ClayIconButton(
+                                      icon: LucideIcons.trash2,
+                                      tooltip: 'Delete thought',
+                                      size: 40,
+                                      iconColor: p.danger,
+                                      onPressed: () async {
+                                        SoundHaptics.tap();
+                                        await widget.controller
+                                            .deleteItem(current.id);
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .clearSnackBars();
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Deleted "${current.title}".',
+                                            ),
+                                            action: SnackBarAction(
+                                              label: 'Undo',
+                                              onPressed: () => widget.controller
+                                                  .restoreSoftDeleted(current),
+                                            ),
+                                          ),
+                                        );
+                                      },
                                     ),
                                   ],
                                 ),
@@ -397,26 +494,42 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
                     ...inbox.skip(1).map(
                           (item) => Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: ClayCard(
-                              borderRadius: 20,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(LucideIcons.circleDot,
-                                      size: 14, color: p.accent),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      item.title,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall,
-                                    ),
+                            child: Builder(
+                              builder: (rowCtx) => ClayCard(
+                                borderRadius: 20,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                onTap: () => ClayMorphRoute.pushFromContext<void>(
+                                  originContext: rowCtx,
+                                  sourceColor: p.claySurface,
+                                  sourceRadius: 20,
+                                  builder: (_) => ItemDetailScreen(
+                                    controller: widget.controller,
+                                    itemId: item.id,
                                   ),
-                                ],
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(LucideIcons.circleDot,
+                                        size: 14, color: p.accent),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        item.title,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleSmall,
+                                      ),
+                                    ),
+                                    Icon(
+                                      LucideIcons.chevronRight,
+                                      size: 15,
+                                      color: p.textMuted,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

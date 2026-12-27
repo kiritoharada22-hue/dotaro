@@ -56,11 +56,16 @@ class _WeeklyRhythmScreenState extends State<WeeklyRhythmScreen> {
   Future<void> _sharePosterPng() async {
     if (_exporting) return;
     setState(() => _exporting = true);
+    ui.Image? image;
     try {
       final boundary = _posterKey.currentContext?.findRenderObject()
           as RenderRepaintBoundary?;
       if (boundary == null) return;
-      final image = await boundary.toImage(pixelRatio: 3.0);
+      final box = context.findRenderObject() as RenderBox?;
+      final origin = (box != null && box.hasSize)
+          ? box.localToGlobal(Offset.zero) & box.size
+          : const Rect.fromLTWH(0, 0, 120, 120);
+      image = await boundary.toImage(pixelRatio: 3.0);
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) return;
       final bytes = byteData.buffer.asUint8List();
@@ -75,6 +80,7 @@ class _WeeklyRhythmScreenState extends State<WeeklyRhythmScreen> {
             ),
           ],
           text: 'My weekly ceramic rhythm on Dotaro — Every dot in sight.',
+          sharePositionOrigin: origin,
         ),
       );
     } catch (_) {
@@ -90,6 +96,7 @@ class _WeeklyRhythmScreenState extends State<WeeklyRhythmScreen> {
         );
       }
     } finally {
+      image?.dispose();
       if (mounted) setState(() => _exporting = false);
     }
   }
@@ -567,8 +574,22 @@ class _ConstellationTrailPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ConstellationTrailPainter old) =>
-      old.isDark != isDark || old.peakIndex != peakIndex;
+  bool shouldRepaint(covariant _ConstellationTrailPainter old) {
+    if (old.isDark != isDark ||
+        old.peakIndex != peakIndex ||
+        old.palette.schedule != palette.schedule ||
+        old.nodes.length != nodes.length) {
+      return true;
+    }
+    for (var i = 0; i < nodes.length; i++) {
+      if (old.nodes[i].count != nodes[i].count ||
+          old.nodes[i].energy != nodes[i].energy ||
+          old.nodes[i].isToday != nodes[i].isToday) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 class _PosterStatTile extends StatelessWidget {

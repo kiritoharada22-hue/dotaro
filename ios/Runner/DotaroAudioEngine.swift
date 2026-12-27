@@ -201,14 +201,14 @@ final class DotaroAudioEngine {
     return (Double(bits) / Double(0x7FFFFFFF)) * 2.0 - 1.0
   }
 
-  func startAmbient(mode: String, volume: Double) {
+  func startAmbient(mode: String, volume: Double, forcePrimaryMusic: Bool = false) {
     ambientVolume = Float(max(0.0, min(1.0, volume)))
     if activeAmbientMode == mode, let engine = audioEngine, engine.isRunning {
       engine.mainMixerNode.outputVolume = ambientVolume * 0.24
       return
     }
     stopAmbient()
-    configureAudioSession(primaryMusic: streamPlayer != nil)
+    configureAudioSession(primaryMusic: forcePrimaryMusic || streamPlayer != nil)
 
     let engine = AVAudioEngine()
     let hwFormat = engine.outputNode.outputFormat(forBus: 0)
@@ -387,9 +387,10 @@ final class DotaroAudioEngine {
   ) -> Bool {
     stopStream()
     configureAudioSession(primaryMusic: true)
-    // Restart offline ambient cleanly if it was playing so it stays synced in the primary session
+    // Restart offline ambient cleanly with forcePrimaryMusic: true so AVAudioSession
+    // keeps primary .playback (required for iOS Lock Screen & Dynamic Island Now Playing!).
     if let mode = activeAmbientMode {
-      startAmbient(mode: mode, volume: Double(ambientVolume))
+      startAmbient(mode: mode, volume: Double(ambientVolume), forcePrimaryMusic: true)
     }
 
     streamVolume = Float(max(0.0, min(1.0, volume)))
@@ -485,7 +486,9 @@ final class DotaroAudioEngine {
     streamPlayer = player
     loadArtworkAsync(urlString: artworkUrl)
     player.play()
-    updateNowPlaying(rate: 1.0)
+    // Publish initial metadata paused (rate 0.0) while buffering so Lock Screen scrubber
+    // does not tick ahead before AVPlayer actually transitions to .playing.
+    updateNowPlaying(rate: 0.0)
     return true
   }
 

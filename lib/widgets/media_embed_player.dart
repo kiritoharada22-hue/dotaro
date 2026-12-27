@@ -242,6 +242,25 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                   'Playing directly inside Dotaro · Ambient mixes softly underneath.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+              ] else if (useInline && parsed.embedUrl == null) ...[
+                Text(
+                  'Could not extract direct audio from this short link — paste the full YouTube or Spotify URL to play in-app.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: p.warning,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                ClayButton(
+                  label: 'Retry In-App Audio',
+                  icon: LucideIcons.refreshCw,
+                  color: accent,
+                  compact: true,
+                  onPressed: () {
+                    SoundHaptics.tap();
+                    setState(() => _forceInlineView = false);
+                    audio.playSavedLink(link);
+                  },
+                ),
               ] else ...[
                 // Live Scrubber Bar (scoped to positionNotifier -> 0 full-tree rebuilds!)
                 if (dur > 1.0) ...[

@@ -138,13 +138,16 @@ class TempoItemCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (tagObj != null) ...[
+                    if (tagObj != null ||
+                        (item.tag != null && item.tag!.trim().isNotEmpty)) ...[
                       const SizedBox(width: 6),
                       Text(
-                        '#${tagObj.label}',
+                        '#${tagObj != null ? tagObj.label : item.tag!.trim()}',
                         style: textTheme.labelSmall?.copyWith(
                           fontSize: 10.5,
-                          color: _tagColor(p, tagObj.key),
+                          color: tagObj != null
+                              ? _tagColor(p, tagObj.key)
+                              : p.accent,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -165,24 +168,26 @@ class TempoItemCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: List.generate(
-                          item.targetCount.clamp(2, 12),
-                          (i) {
-                            final filled = i < routineProgress || isDone;
-                            return filled
-                                ? DotaroBead(color: accent, size: 11)
-                                : Container(
-                                    width: 11,
-                                    height: 11,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: p.clayWell,
-                                    ),
-                                  );
-                          },
+                      Flexible(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: List.generate(
+                            item.targetCount.clamp(2, 12),
+                            (i) {
+                              final filled = i < routineProgress || isDone;
+                              return filled
+                                  ? DotaroBead(color: accent, size: 11)
+                                  : Container(
+                                      width: 11,
+                                      height: 11,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: p.clayWell,
+                                      ),
+                                    );
+                            },
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),

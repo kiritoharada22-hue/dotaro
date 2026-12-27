@@ -362,9 +362,7 @@ class LifeOsController extends ChangeNotifier {
         _hiitRemainingSec = _hiitWorkSec;
         SoundHaptics.celebrate();
         awardClay(15);
-        if (!_runActive && _activeRitual == null && !hasActiveGymRest) {
-          LiveActivityService.endAll();
-        }
+        LiveActivityService.endKinds(const ['hiit']);
         notifyListeners();
         _persist();
       }
@@ -379,9 +377,7 @@ class LifeOsController extends ChangeNotifier {
     _hiitCurrentRound = 1;
     _hiitInWork = true;
     _hiitRemainingSec = _hiitWorkSec;
-    if (!_runActive && _activeRitual == null && !hasActiveGymRest) {
-      LiveActivityService.endAll();
-    }
+    LiveActivityService.endKinds(const ['hiit']);
     notifyListeners();
   }
 
@@ -1410,7 +1406,7 @@ class LifeOsController extends ChangeNotifier {
       awardClay(20);
       _activeRitual = null;
       _ritualRunning = false;
-      LiveActivityService.endAll();
+      LiveActivityService.endKinds(const ['routine']);
       notifyListeners();
       _persist();
     }
@@ -1420,7 +1416,7 @@ class LifeOsController extends ChangeNotifier {
     _ritualTimer?.cancel();
     _activeRitual = null;
     _ritualRunning = false;
-    LiveActivityService.endAll();
+    LiveActivityService.endKinds(const ['routine']);
     notifyListeners();
   }
 
@@ -1629,9 +1625,7 @@ class LifeOsController extends ChangeNotifier {
     _gymRestTimer?.cancel();
     _gymRestRemainingSec = 0;
     _gymRestExerciseName = null;
-    if (!_runActive && _activeRitual == null) {
-      LiveActivityService.endAll();
-    }
+    LiveActivityService.endKinds(const ['gym_rest']);
     notifyListeners();
   }
 
@@ -2001,7 +1995,7 @@ class LifeOsController extends ChangeNotifier {
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
-    LiveActivityService.endAll();
+    LiveActivityService.endKinds(const ['run']);
     notifyListeners();
     await _persist(immediate: true);
     return log;
@@ -2315,7 +2309,7 @@ class LifeOsController extends ChangeNotifier {
     if (suppressOvernightFallback) {
       _sleepSuppressedUntil = clock.add(const Duration(hours: 8));
     }
-    await LiveActivityService.endAll();
+    await LiveActivityService.endKinds(const ['sleep_check', 'sleep_active']);
     SoundHaptics.tap();
     notifyListeners();
     await _persist();
@@ -2336,7 +2330,7 @@ class LifeOsController extends ChangeNotifier {
     _idleSessionTicker?.cancel();
     _activeIdleSession = null;
     _lastActiveAt = wake;
-    await LiveActivityService.endAll();
+    await LiveActivityService.endKinds(const ['sleep_check', 'sleep_active']);
 
     if (s.isSleep) {
       final hrs = double.parse((totalMins / 60.0).clamp(0.2, 16.0).toStringAsFixed(2));
@@ -2890,6 +2884,18 @@ class LifeOsController extends ChangeNotifier {
     notifyListeners();
     await _persist();
     return match;
+  }
+
+  Future<void> restoreBillSnapshot(
+    BillDeadlineItem snapshot, {
+    String? removeExpenseId,
+  }) async {
+    _bills = _bills.map((b) => b.id == snapshot.id ? snapshot : b).toList();
+    if (removeExpenseId != null) {
+      _expenses = _expenses.where((e) => e.id != removeExpenseId).toList();
+    }
+    notifyListeners();
+    await _persist();
   }
 
   Future<void> deleteBillDeadline(String id) async {

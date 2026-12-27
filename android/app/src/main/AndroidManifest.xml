@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:label="Dotaro"
@@ -115,6 +116,12 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tempo_checklist_widget_info" />
         </receiver>
+
+        <!-- Foreground Service keeping Dotaro Music & Focus Radio alive screen-off -->
+        <service
+            android:name=".DotaroMediaService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <meta-data
             android:name="flutterEmbedding"

@@ -146,13 +146,26 @@ class CloudSyncService {
       }
 
       if (toPush.isNotEmpty) {
-        final pushRes = await _client
+        var pushRes = await _client
             .post(
               Uri.parse('$base/rest/v1/tempo_items?on_conflict=id'),
               headers: headers,
               body: jsonEncode(toPush),
             )
             .timeout(const Duration(seconds: 20));
+        // Graceful fallback if user's Supabase table uses older schema without `extra_json`
+        if (pushRes.statusCode == 400 && pushRes.body.contains('extra_json')) {
+          final legacyPush = toPush
+              .map((row) => Map<String, dynamic>.from(row)..remove('extra_json'))
+              .toList();
+          pushRes = await _client
+              .post(
+                Uri.parse('$base/rest/v1/tempo_items?on_conflict=id'),
+                headers: headers,
+                body: jsonEncode(legacyPush),
+              )
+              .timeout(const Duration(seconds: 20));
+        }
         if (pushRes.statusCode < 200 || pushRes.statusCode >= 300) {
           return CloudSyncReport(
             success: false,
@@ -320,6 +333,14 @@ class CloudSyncService {
             ? jsonEncode(item.locationReminder!.toJson())
             : null,
         'external_calendar_id': item.externalCalendarId,
+        'extra_json': jsonEncode({
+          'isAllDay': item.isAllDay,
+          'bufferMinutes': item.bufferMinutes,
+          if (item.tag != null) 'tag': item.tag,
+          'targetCount': item.targetCount,
+          if (item.reminderOffsetsMinutes != null)
+            'reminderOffsetsMinutes': item.reminderOffsetsMinutes,
+        }),
         'updated_at': item.updatedAt.toUtc().toIso8601String(),
         'deleted_at': item.deletedAt?.toUtc().toIso8601String(),
       };
@@ -345,6 +366,15 @@ class CloudSyncService {
       try {
         loc = LocationReminder.fromJson(
           jsonDecode(row['location_json'] as String) as Map<String, dynamic>,
+        );
+      } catch (_) {}
+    }
+
+    Map<String, dynamic> extra = const {};
+    if (row['extra_json'] is String && (row['extra_json'] as String).isNotEmpty) {
+      try {
+        extra = Map<String, dynamic>.from(
+          jsonDecode(row['extra_json'] as String) as Map,
         );
       } catch (_) {}
     }
@@ -378,6 +408,13 @@ class CloudSyncService {
       attachments: parseList(row['attachments_json'], ItemAttachment.fromJson),
       locationReminder: loc,
       externalCalendarId: row['external_calendar_id'] as String?,
+      isAllDay: extra['isAllDay'] as bool? ?? false,
+      bufferMinutes: (extra['bufferMinutes'] as num?)?.toInt() ?? 0,
+      tag: extra['tag'] as String?,
+      targetCount: (extra['targetCount'] as num?)?.toInt() ?? 1,
+      reminderOffsetsMinutes: (extra['reminderOffsetsMinutes'] as List?)
+          ?.map((e) => (e as num).toInt())
+          .toList(),
       updatedAt: DateTime.tryParse(row['updated_at'] as String? ?? '')
               ?.toLocal() ??
           DateTime.now(),

@@ -39,6 +39,7 @@ class _MorningPlanScreenState extends State<MorningPlanScreen> {
   late DailyEnergyLevel _energy;
   late int _capacityMinutes;
   final Set<String> _selectedPullIds = <String>{};
+  bool _showAllCandidates = false;
 
   @override
   void initState() {
@@ -299,8 +300,11 @@ class _MorningPlanScreenState extends State<MorningPlanScreen> {
                         'Zero overdue deadlines or waiting Inbox thoughts — clean morning slate.',
                         style: Theme.of(context).textTheme.bodySmall,
                       )
-                    else
-                      ...pullCandidates.take(6).map((item) {
+                    else ...[
+                      ...(_showAllCandidates
+                              ? pullCandidates
+                              : pullCandidates.take(6))
+                          .map((item) {
                         final picked = _selectedPullIds.contains(item.id);
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 8),
@@ -372,6 +376,18 @@ class _MorningPlanScreenState extends State<MorningPlanScreen> {
                           ),
                         );
                       }),
+                      if (pullCandidates.length > 6)
+                        TextButton(
+                          onPressed: () => setState(
+                            () => _showAllCandidates = !_showAllCandidates,
+                          ),
+                          child: Text(
+                            _showAllCandidates
+                                ? 'Show fewer'
+                                : 'Show +${pullCandidates.length - 6} more',
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),

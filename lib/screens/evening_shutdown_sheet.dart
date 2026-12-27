@@ -41,6 +41,7 @@ class _EveningShutdownScreenState extends State<EveningShutdownScreen> {
   bool _switchToEspresso = true;
   bool _finished = false;
   int _movedCount = 0;
+  bool _showAllLeftovers = false;
 
   Future<void> _completeShutdown() async {
     final moved = await widget.controller.completeEveningShutdown(
@@ -285,7 +286,7 @@ class _EveningShutdownScreenState extends State<EveningShutdownScreen> {
                   onChanged: (v) => setState(() => _moveUnfinished = v),
                 ),
                 const SizedBox(height: 8),
-                ...unfinished.take(5).map(
+                ...(_showAllLeftovers ? unfinished : unfinished.take(5)).map(
                       (item) => Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Container(
@@ -321,6 +322,17 @@ class _EveningShutdownScreenState extends State<EveningShutdownScreen> {
                         ),
                       ),
                     ),
+                if (unfinished.length > 5)
+                  TextButton(
+                    onPressed: () => setState(
+                      () => _showAllLeftovers = !_showAllLeftovers,
+                    ),
+                    child: Text(
+                      _showAllLeftovers
+                          ? 'Show fewer'
+                          : 'Show +${unfinished.length - 5} more',
+                    ),
+                  ),
               ],
             ],
           ),

@@ -28,9 +28,11 @@ create table if not exists public.tempo_items (
   links_json text not null default '[]',
   attachments_json text not null default '[]',
   location_json text, external_calendar_id text,
+  extra_json text not null default '{}',
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
+alter table public.tempo_items add column if not exists extra_json text not null default '{}';
 create table if not exists public.tempo_completions (
   id text primary key, user_id uuid, workspace_key text not null default 'personal',
   item_id text not null, date_key text not null,

@@ -74,6 +74,8 @@ class GoogleCalendarService {
         final e = Map<String, dynamic>.from(raw as Map);
         final startMap = e['start'] as Map<String, dynamic>? ?? {};
         final endMap = e['end'] as Map<String, dynamic>? ?? {};
+        final isAllDayEvent =
+            startMap['dateTime'] == null && startMap['date'] != null;
         final startStr =
             (startMap['dateTime'] ?? startMap['date']) as String?;
         final endStr = (endMap['dateTime'] ?? endMap['date']) as String?;
@@ -91,7 +93,10 @@ class GoogleCalendarService {
                 : 'Calendar Event',
             notes: e['description'] as String? ?? '',
             startAt: start ?? DateTime.now(),
-            endAt: end ?? (start ?? DateTime.now()).add(const Duration(hours: 1)),
+            endAt: isAllDayEvent
+                ? null
+                : (end ?? (start ?? DateTime.now()).add(const Duration(hours: 1))),
+            isAllDay: isAllDayEvent,
             externalCalendarId: e['id'] as String?,
             updatedAt: DateTime.now(),
           ),

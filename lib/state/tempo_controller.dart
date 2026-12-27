@@ -266,7 +266,7 @@ class TempoController extends ChangeNotifier {
     _firedHalfPulse = false;
     _firedFiveMinPulse = false;
     AmbientSoundService.stop();
-    LiveActivityService.endAll();
+    LiveActivityService.endKinds(const ['focus']);
     notifications.cancelFocusTimerAlert();
     final p = focusPresets[idx.clamp(0, focusPresets.length - 1)];
     _focusPresetIndex = idx.clamp(0, focusPresets.length - 1);
@@ -324,15 +324,16 @@ class TempoController extends ChangeNotifier {
       await unpinDynamicIsland();
       return false;
     }
-    _pinnedIslandItemId = item.id;
+    final ok = await LiveActivityService.pinItemToIsland(item);
+    _pinnedIslandItemId = ok ? item.id : null;
     notifyListeners();
-    return LiveActivityService.pinItemToIsland(item);
+    return ok;
   }
 
   Future<void> unpinDynamicIsland() async {
     _pinnedIslandItemId = null;
     notifyListeners();
-    await LiveActivityService.endAll();
+    await LiveActivityService.endKinds(const ['pinned']);
   }
 
   Future<void> setFocusSoundscape(
@@ -506,7 +507,7 @@ class TempoController extends ChangeNotifier {
         _focusFlowStartedAt = null;
         _focusTicker?.cancel();
         AmbientSoundService.stop();
-        LiveActivityService.endAll();
+        LiveActivityService.endKinds(const ['focus']);
         _persistFocusState();
         notifyListeners();
         return;
@@ -593,7 +594,7 @@ class TempoController extends ChangeNotifier {
     _firedHalfPulse = false;
     _firedFiveMinPulse = false;
     AmbientSoundService.stop();
-    await LiveActivityService.endAll();
+    await LiveActivityService.endKinds(const ['focus']);
     await notifications.cancelFocusTimerAlert();
     await _persistFocusState();
 
@@ -681,8 +682,11 @@ class TempoController extends ChangeNotifier {
 
   Future<void> _mirrorNextReminderToDynamicIslandIfIdle() async {
     if (!lifeOs.prefs.dynamicIslandForAllAlerts) return;
-    // Never overwrite a higher-priority active Live Activity!
+    // Never overwrite a higher-priority active Live Activity, manually pinned
+    // item, or active Lock Screen music playback!
     if (focusRunning ||
+        _pinnedIslandItemId != null ||
+        FocusAudioService.instance.hasActiveSession ||
         lifeOs.runActive ||
         lifeOs.hasActiveGymRest ||
         lifeOs.hiitActive ||
@@ -1102,17 +1106,26 @@ class TempoController extends ChangeNotifier {
     final toReflow = <TempoItemModel>[];
     final fixedSlots = <(DateTime, DateTime)>[];
 
+    // Include ALL repeating schedules occurring today (even those whose anchor startAt was earlier!)
+    for (final occ in RepeatEngine.schedulesForDay(_items, today)) {
+      if (occ.item.isAllDay || !occ.item.repeatRule.isRepeating) continue;
+      if (occ.end.isAfter(roundedNow)) {
+        fixedSlots.add((occ.start, occ.end));
+      }
+    }
+
     for (final item in _items) {
       if (item.isDeleted ||
           item.type != ItemType.schedule ||
           item.status != ItemStatus.active ||
           item.startAt == null ||
-          item.isAllDay) {
+          item.isAllDay ||
+          item.repeatRule.isRepeating) {
         continue;
       }
       if (RepeatEngine.dateOnly(item.startAt!) != today) continue;
       final end = item.endAt ?? item.startAt!.add(const Duration(minutes: 45));
-      if (!item.repeatRule.isRepeating && end.isBefore(clock)) {
+      if (end.isBefore(clock)) {
         toReflow.add(item);
       } else if (end.isAfter(roundedNow)) {
         fixedSlots.add((item.startAt!, end));
@@ -1504,6 +1517,84 @@ class TempoController extends ChangeNotifier {
     }
   }
 
+  /// Unified Done toggle that returns an exact Undo callback covering
+  /// one-off items, routines, repeating schedules, recurring deadlines, AND
+  /// 2-way synced Vault bill deadlines + auto-logged expenses!
+  Future<Future<void> Function()> toggleItemDoneWithUndo(
+    TempoItemModel item, {
+    DateTime? day,
+  }) async {
+    final targetDay = day ?? DateTime.now();
+    final key = RepeatEngine.dateKey(targetDay);
+    final prevState = completionStateFor(item.id, targetDay);
+    final prevStatus = item.status;
+    final isRecurringDeadline =
+        item.type == ItemType.deadline && item.repeatRule.isRepeating;
+
+    final linkedBillBefore = item.type == ItemType.deadline && !item.isDone
+        ? lifeOs.unpaidBillsSorted
+            .where((b) => b.linkedDeadlineId == item.id)
+            .firstOrNull
+        : null;
+    final firstExpenseIdBefore = lifeOs.expenses.firstOrNull?.id;
+
+    await markItemDone(item, day: targetDay);
+
+    final createdExpenseId = (linkedBillBefore != null &&
+            lifeOs.expenses.isNotEmpty &&
+            lifeOs.expenses.first.id != firstExpenseIdBefore)
+        ? lifeOs.expenses.first.id
+        : null;
+
+    return () async {
+      if (isRecurringDeadline) {
+        await saveItem(item);
+        await db.upsertCompletion(
+          CompletionRecord(
+            id: '${item.id}_$key',
+            itemId: item.id,
+            dateKey: key,
+            state: prevState ?? CompletionState.removed,
+            completedAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } else if (item.type == ItemType.routine ||
+          (item.type == ItemType.schedule && item.repeatRule.isRepeating)) {
+        if (prevState == null) {
+          await setItemDoneExplicit(
+            item,
+            done: false,
+            day: targetDay,
+            skipLinkedBillSync: true,
+          );
+        } else if (prevState == CompletionState.done) {
+          await setItemDoneExplicit(
+            item,
+            done: true,
+            day: targetDay,
+            skipLinkedBillSync: true,
+          );
+        } else if (prevState == CompletionState.skipped) {
+          await markRoutineSkipped(item, day: targetDay);
+        }
+      } else {
+        await setItemDoneExplicit(
+          item,
+          done: prevStatus == ItemStatus.done,
+          day: targetDay,
+          skipLinkedBillSync: true,
+        );
+      }
+      if (linkedBillBefore != null) {
+        await lifeOs.restoreBillSnapshot(
+          linkedBillBefore,
+          removeExpenseId: createdExpenseId,
+        );
+      }
+    };
+  }
+
   Future<void> markItemDone(TempoItemModel item, {DateTime? day}) async {
     final targetDay = day ?? DateTime.now();
     final isCurrentlyDone = (item.type == ItemType.routine ||
@@ -1585,15 +1676,18 @@ class TempoController extends ChangeNotifier {
     return updated.length;
   }
 
-  /// Copies all single-occurrence schedules from [anyDayInWeek]'s week into the next week.
-  Future<int> copyWeekToNext(DateTime anyDayInWeek) async {
+  /// Copies all active single-occurrence schedules from [anyDayInWeek]'s week
+  /// into the next week and returns the created item IDs (for 1-tap Undo).
+  Future<List<String>> copyWeekToNextWithIds(DateTime anyDayInWeek) async {
     final monday = RepeatEngine.dateOnly(anyDayInWeek)
         .subtract(Duration(days: anyDayInWeek.weekday - DateTime.monday));
     final sunday = monday.add(const Duration(days: 6));
     final clones = <TempoItemModel>[];
 
     for (final item in _items) {
-      if (item.type != ItemType.schedule ||
+      if (item.isDeleted ||
+          item.status == ItemStatus.archived ||
+          item.type != ItemType.schedule ||
           item.repeatRule.isRepeating ||
           item.startAt == null) {
         continue;
@@ -1609,6 +1703,10 @@ class TempoController extends ChangeNotifier {
             startAt: item.startAt!.add(const Duration(days: 7)),
             endAt: item.endAt?.add(const Duration(days: 7)),
             priority: item.priority,
+            isAllDay: item.isAllDay,
+            bufferMinutes: item.bufferMinutes,
+            tag: item.tag,
+            reminderOffsetsMinutes: item.reminderOffsetsMinutes,
             links: item.links,
             attachments: item.attachments,
             locationReminder: item.locationReminder,
@@ -1617,9 +1715,15 @@ class TempoController extends ChangeNotifier {
         );
       }
     }
-    await db.upsertItemsBatch(clones);
-    return clones.length;
+    if (clones.isNotEmpty) {
+      await db.upsertItemsBatch(clones);
+    }
+    return clones.map((c) => c.id).toList();
   }
+
+  /// Copies all single-occurrence schedules from [anyDayInWeek]'s week into the next week.
+  Future<int> copyWeekToNext(DateTime anyDayInWeek) async =>
+      (await copyWeekToNextWithIds(anyDayInWeek)).length;
 
   // ---- Templates & Focus Sessions ----
 
@@ -1828,6 +1932,13 @@ class TempoController extends ChangeNotifier {
             )
             .toList();
         await db.upsertItemsBatch(fresh);
+        return GoogleCalendarSyncResult(
+          success: true,
+          message: fresh.isEmpty
+              ? 'Google Calendar is already up to date (0 new events).'
+              : 'Imported ${fresh.length} new event${fresh.length == 1 ? '' : 's'} from Google Calendar.',
+          imported: fresh,
+        );
       }
       return res;
     } finally {

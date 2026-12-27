@@ -153,11 +153,13 @@ class _DotaroOpeningMorphState extends State<DotaroOpeningMorph>
                       height: startSize * introScale,
                     );
 
-                    // Target rect: aligns directly with Today's Hero "Next Up" stage!
+                    // Target rect: aligns directly with Today's Hero "Next Up" stage
+                    // (centered horizontally on wide tablets too!)
+                    final targetW = (w - 40).clamp(240.0, 680.0);
                     final targetRect = Rect.fromLTWH(
-                      20,
+                      (w - targetW) / 2.0,
                       topInset + 132,
-                      (w - 40).clamp(240.0, 680.0),
+                      targetW,
                       182,
                     );
 

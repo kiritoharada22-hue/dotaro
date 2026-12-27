@@ -22,10 +22,7 @@ class TimetableScanScreen extends StatefulWidget {
 }
 
 class _TimetableScanScreenState extends State<TimetableScanScreen> {
-  final TextEditingController _textCtrl = TextEditingController(
-    text:
-        'Mon Wed 09:00-10:30 Linear Algebra\nTue Thu 13:00-14:30 Mobile App Studio\nFri 10:00-12:00 Physics Lab biweekly',
-  );
+  final TextEditingController _textCtrl = TextEditingController();
   Uint8List? _imageBytes;
   String? _status;
   bool _extracting = false;
@@ -52,8 +49,9 @@ class _TimetableScanScreenState extends State<TimetableScanScreen> {
   Future<void> _pickPhoto({required bool fromCamera}) async {
     final file = await widget.controller.timetablePhotoService
         .pickImage(fromCamera: fromCamera);
-    if (file == null) return;
+    if (file == null || !mounted) return;
     final bytes = await file.readAsBytes();
+    if (!mounted) return;
     setState(() {
       _imageBytes = bytes;
       _extracting = true;

@@ -123,12 +123,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           FilledButton(
             onPressed: () async {
+              final box = context.findRenderObject() as RenderBox?;
+              final origin = (box != null && box.hasSize)
+                  ? box.localToGlobal(Offset.zero) & box.size
+                  : const Rect.fromLTWH(0, 0, 120, 120);
               Navigator.pop(ctx);
               try {
                 await SharePlus.instance.share(
                   ShareParams(
                     text: jsonStr,
                     subject: 'Dotaro Backup JSON',
+                    sharePositionOrigin: origin,
                   ),
                 );
               } catch (_) {
@@ -285,12 +290,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           FilledButton(
             onPressed: () async {
+              final box = context.findRenderObject() as RenderBox?;
+              final origin = (box != null && box.hasSize)
+                  ? box.localToGlobal(Offset.zero) & box.size
+                  : const Rect.fromLTWH(0, 0, 120, 120);
               Navigator.pop(ctx);
               try {
                 await SharePlus.instance.share(
                   ShareParams(
                     text: ics,
                     subject: 'Dotaro Calendar (.ics)',
+                    sharePositionOrigin: origin,
                   ),
                 );
               } catch (_) {

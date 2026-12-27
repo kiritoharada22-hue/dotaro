@@ -24,10 +24,12 @@ class AllItemsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.embeddedInShell = false,
+    this.externalTagFilter,
   });
 
   final TempoController controller;
   final bool embeddedInShell;
+  final String? externalTagFilter;
 
   @override
   State<AllItemsScreen> createState() => _AllItemsScreenState();
@@ -35,39 +37,36 @@ class AllItemsScreen extends StatefulWidget {
 
 class _AllItemsScreenState extends State<AllItemsScreen> {
   static const _sortKeys = ['time', 'priority', 'updated'];
+  final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   String _filter = 'all';
   String? _tagFilter;
   int _sortIndex = 0;
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _handleDoneWithUndo(TempoItemModel item, DateTime now) async {
     final ctrl = widget.controller;
-    final prevState = ctrl.completionStateFor(item.id, now);
-    final prevStatus = item.status;
-    await ctrl.markItemDone(item, day: now);
+    final isRecurringDeadline =
+        item.type == ItemType.deadline && item.repeatRule.isRepeating;
+    final undo = await ctrl.toggleItemDoneWithUndo(item, day: now);
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Updated "${item.title}"'),
+        content: Text(
+          isRecurringDeadline
+              ? 'Completed "${item.title}" · advanced to next cycle'
+              : 'Updated "${item.title}"',
+        ),
         action: SnackBarAction(
           label: 'Undo',
-          onPressed: () async {
-            if (item.type == ItemType.routine || item.repeatRule.isRepeating) {
-              if (prevState == null) {
-                await ctrl.setItemDoneExplicit(item, done: false, day: now);
-              } else if (prevState == CompletionState.done) {
-                await ctrl.setItemDoneExplicit(item, done: true, day: now);
-              } else if (prevState == CompletionState.skipped) {
-                await ctrl.markRoutineSkipped(item, day: now);
-              }
-            } else {
-              await ctrl.setItemDoneExplicit(
-                item,
-                done: prevStatus == ItemStatus.done,
-                day: now,
-              );
-            }
+          onPressed: () {
+            undo();
           },
         ),
       ),
@@ -122,7 +121,8 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
           return false;
         }
       }
-      if (_tagFilter != null && item.tag != _tagFilter) {
+      final effectiveTag = widget.externalTagFilter ?? _tagFilter;
+      if (effectiveTag != null && item.tag != effectiveTag) {
         return false;
       }
       switch (_filter) {
@@ -135,6 +135,11 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
         case 'routine':
           return item.type == ItemType.routine;
         case 'done':
+          if (item.type == ItemType.routine ||
+              (item.type == ItemType.schedule && item.repeatRule.isRepeating)) {
+            return ctrl.completionStateFor(item.id, now) ==
+                CompletionState.done;
+          }
           return item.isDone;
         case 'archived':
           return item.status == ItemStatus.archived;
@@ -255,10 +260,21 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
 
         // Minimal recessed search capsule
         TextField(
+          controller: _searchCtrl,
           onChanged: (v) => setState(() => _query = v),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             hintText: 'Search dots, notes, #tags...',
-            prefixIcon: Icon(LucideIcons.search, size: 17),
+            prefixIcon: const Icon(LucideIcons.search, size: 17),
+            suffixIcon: _query.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Clear search',
+                    icon: const Icon(LucideIcons.x, size: 16),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                  )
+                : null,
           ),
         ),
         const SizedBox(height: 12),
@@ -396,10 +412,11 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
           PorcelainGroupedList(
             children: filtered.map((item) {
               final comp = ctrl.completionStateFor(item.id, now);
-              final done =
-                  item.type == ItemType.routine || item.repeatRule.isRepeating
-                      ? comp == CompletionState.done
-                      : item.isDone;
+              final done = (item.type == ItemType.routine ||
+                      (item.type == ItemType.schedule &&
+                          item.repeatRule.isRepeating))
+                  ? comp == CompletionState.done
+                  : item.isDone;
               return TempoItemCard(
                 grouped: true,
                 item: item,
@@ -414,6 +431,17 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
                 onStepProgress: item.isQuantityRoutine
                     ? (delta) =>
                         ctrl.stepRoutineProgress(item, delta, day: now)
+                    : null,
+                onStartStepTimer: item.type == ItemType.routine &&
+                        item.routineSteps.isNotEmpty
+                    ? () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => RoutineStepTimerScreen(
+                              controller: ctrl,
+                              routine: item,
+                            ),
+                          ),
+                        )
                     : null,
                 onToggleDone: () => _handleDoneWithUndo(item, now),
                 onSnooze: () => _handleSnoozeWithUndo(item),

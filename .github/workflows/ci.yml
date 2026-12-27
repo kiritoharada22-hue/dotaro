@@ -1,26 +1,29 @@
-name: Dotaro Cloud CI (iOS Unsigned IPA + Dynamic Island + Android APK + Web)
+name: Dotaro Cloud CI (Manual iOS Unsigned IPA on Apple Silicon)
 
+# Manual workflow_dispatch ONLY — never auto-burns macOS minutes on git push!
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       include_dynamic_island:
-        description: 'Include iOS Dynamic Island Live Activity extension (uses 2 App IDs in SideStore)'
+        description: 'Include iOS Dynamic Island & Widgets extension (uses 2 App IDs in SideStore)'
         required: false
         default: true
         type: boolean
-      skip_android:
-        description: 'Skip Android APK build (faster iOS-only build)'
+      run_tests:
+        description: 'Also run Linux analyze & tests (usually already run locally)'
         required: false
-        default: true
+        default: false
+        type: boolean
+      build_android:
+        description: 'Also build Android APK on CI (usually built locally)'
+        required: false
+        default: false
         type: boolean
 
 jobs:
   analyze_and_test:
     name: Analyze & Unit/Widget Tests
+    if: ${{ inputs.run_tests == true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +37,7 @@ jobs:
 
   build_ios_unsigned_ipa:
     name: Build Unsigned iOS IPA (SideStore + Dynamic Island)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -44,7 +47,7 @@ jobs:
       - run: flutter pub get
       - name: Wire iOS WAV Chimes & Dynamic Island Extension Target
         env:
-          INCLUDE_DYNAMIC_ISLAND: ${{ github.event.inputs.include_dynamic_island != 'false' && 'true' || 'false' }}
+          INCLUDE_DYNAMIC_ISLAND: ${{ inputs.include_dynamic_island != false && 'true' || 'false' }}
           NO_CODESIGN: 'true'
         run: |
           ruby -e "require 'xcodeproj'" 2>/dev/null || gem install xcodeproj --no-document
@@ -73,8 +76,7 @@ jobs:
 
   build_android_apk:
     name: Build Android Release APKs
-    needs: analyze_and_test
-    if: github.event.inputs.skip_android != 'true' && !contains(github.event.head_commit.message, '[ios-only]')
+    if: ${{ inputs.build_android == true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

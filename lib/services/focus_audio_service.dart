@@ -138,6 +138,7 @@ class FocusAudioService extends ChangeNotifier {
 
   int _queueIndex = 0;
   int get queueIndex => _queueIndex;
+  final Set<String> _retriedTrackIds = <String>{};
 
   bool get hasActiveSession =>
       _activeId != null &&
@@ -204,6 +205,7 @@ class FocusAudioService extends ChangeNotifier {
 
     _queue = List<ResolvedSongTrack>.from(resolved.tracks);
     _queueIndex = 0;
+    _retriedTrackIds.clear();
     await _playQueueIndex(0, expectedGen: gen);
   }
 
@@ -219,6 +221,7 @@ class FocusAudioService extends ChangeNotifier {
     _activeArtworkUrl = track.artworkUrl;
     _durationSeconds = track.durationSeconds;
     _positionSeconds = 0.0;
+    positionNotifier.value = 0.0;
     _errorMessage = null;
     _isBuffering = true;
     _isPlaying = false;
@@ -321,6 +324,7 @@ class FocusAudioService extends ChangeNotifier {
     _activeArtworkUrl = artworkUrl;
     _durationSeconds = durationSeconds;
     _positionSeconds = 0.0;
+    positionNotifier.value = 0.0;
     _errorMessage = null;
     _isBuffering = true;
     _isPlaying = false;
@@ -355,6 +359,20 @@ class FocusAudioService extends ChangeNotifier {
         } else if (state == 'error') {
           _isBuffering = false;
           _isPlaying = false;
+          // If a cached YouTube/Spotify stream URL expired (e.g. after hours paused),
+          // retry extracting a fresh stream URL once before dropping to inline WebView.
+          if (_queue.isNotEmpty &&
+              _queueIndex >= 0 &&
+              _queueIndex < _queue.length &&
+              !_retriedTrackIds.contains(id) &&
+              _queue[_queueIndex].id == id &&
+              (_queue[_queueIndex].platform == FocusMediaPlatform.youtube ||
+                  _queue[_queueIndex].platform == FocusMediaPlatform.spotify)) {
+            _retriedTrackIds.add(id);
+            _queue[_queueIndex] = _queue[_queueIndex].copyWith(streamUrl: '');
+            _playQueueIndex(_queueIndex);
+            return;
+          }
           if (_activeSourceLinkId != null) {
             // Auto-fallback to inline WebView inside Dotaro!
             _activeId = null;
@@ -404,6 +422,7 @@ class FocusAudioService extends ChangeNotifier {
     _durationSeconds = 0.0;
     _queue = const [];
     _queueIndex = 0;
+    _retriedTrackIds.clear();
     await impl.stopStreamUrl();
     notifyListeners();
   }

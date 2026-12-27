@@ -28,6 +28,17 @@ class MediaLinkParser {
 
   static ParsedMediaLink parse(String rawInput, {String? customTitle}) {
     final trimmed = rawInput.trim();
+    if (trimmed.isEmpty) {
+      return ParsedMediaLink(
+        platform: FocusMediaPlatform.stream,
+        normalizedUrl: '',
+        suggestedTitle: customTitle?.trim().isNotEmpty == true
+            ? customTitle!.trim()
+            : 'Audio Stream',
+        subtitle: 'Paste a YouTube, Spotify, or direct audio URL',
+        isDirectAudio: false,
+      );
+    }
     final withScheme = trimmed.startsWith('http://') ||
             trimmed.startsWith('https://') ||
             trimmed.startsWith('file://') ||
@@ -94,8 +105,10 @@ class MediaLinkParser {
       );
     }
 
-    // 3. Spotify (track, album, playlist, episode)
-    if (host.contains('spotify.com')) {
+    // 3. Spotify (track, album, playlist, episode — including mobile short links!)
+    if (host.contains('spotify.com') ||
+        host.contains('spotify.link') ||
+        host.contains('spoti.fi')) {
       final match = RegExp(
         r'/(track|album|playlist|episode|show)/([A-Za-z0-9]+)',
       ).firstMatch(path);
@@ -106,15 +119,16 @@ class MediaLinkParser {
           : null;
       final kindLabel = kind != null
           ? '${kind[0].toUpperCase()}${kind.substring(1)}'
-          : 'Link';
+          : 'Track';
       return ParsedMediaLink(
         platform: FocusMediaPlatform.spotify,
         normalizedUrl: withScheme,
         suggestedTitle: customTitle?.trim().isNotEmpty == true
             ? customTitle!.trim()
             : 'Spotify $kindLabel',
-        subtitle: 'Spotify $kindLabel · Embed + App handoff',
+        subtitle: 'Spotify $kindLabel · In-app Lock Screen audio',
         embedUrl: embed,
+        isDirectAudio: false,
       );
     }
 

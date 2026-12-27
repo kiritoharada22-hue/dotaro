@@ -1418,45 +1418,66 @@ void _paintMotionExportFrame({
   final labelY = size.height - 78;
   final valY = size.height - 58;
 
-  _paintText(canvas, 'Distance', Offset(24, labelY),
-      fontSize: 13, weight: FontWeight.w700, color: Colors.white70);
-  _paintText(canvas, '${shownKm.toStringAsFixed(2)} km', Offset(24, valY),
-      fontSize: 27, weight: FontWeight.w900, color: Colors.white);
+  // Proportional 4-column telemetry layout so ultra-long runs (100+ km / 10h+)
+  // NEVER overlap across columns on the 540px export canvas!
+  const padX = 22.0;
+  final usableW = size.width - padX * 2;
+  final col1X = padX;
+  final col1W = usableW * 0.32;
+  final col2X = col1X + col1W + 6;
+  final col2W = usableW * 0.25;
+  final col3X = col2X + col2W + 6;
+  final col3W = usableW * 0.17;
+  final col4X = col3X + col3W + 6;
+  final col4W = size.width - padX - col4X;
 
-  _paintText(canvas, 'Avg Pace', Offset(186, labelY),
-      fontSize: 13, weight: FontWeight.w700, color: Colors.white70);
-  _paintText(
-    canvas,
-    '${RunRouteService.formatPace(run.paceMinPerKm)} /km',
-    Offset(186, valY + 3),
-    fontSize: 21,
-    weight: FontWeight.w800,
-    color: Colors.white,
-  );
+  final distStr = '${shownKm.toStringAsFixed(2)} km';
+  final paceStr = '${RunRouteService.formatPace(run.paceMinPerKm)}/km';
+  final elevStr = '${shownElev}m';
+  final timeStr = RunRouteService.formatDuration(shownSec);
 
-  _paintText(canvas, 'Elev', Offset(320, labelY),
-      fontSize: 13, weight: FontWeight.w700, color: Colors.white70);
-  _paintText(canvas, '${shownElev}m', Offset(320, valY + 3),
-      fontSize: 21, weight: FontWeight.w800, color: Colors.white);
+  _paintText(canvas, 'Distance', Offset(col1X, labelY),
+      fontSize: 12.5, weight: FontWeight.w700, color: Colors.white70, maxWidth: col1W);
+  _paintText(canvas, distStr, Offset(col1X, valY),
+      fontSize: distStr.length > 8 ? 22 : 26,
+      weight: FontWeight.w900,
+      color: Colors.white,
+      maxWidth: col1W);
+
+  _paintText(canvas, 'Avg Pace', Offset(col2X, labelY),
+      fontSize: 12.5, weight: FontWeight.w700, color: Colors.white70, maxWidth: col2W);
+  _paintText(canvas, paceStr, Offset(col2X, valY + 3),
+      fontSize: paceStr.length > 8 ? 18 : 20,
+      weight: FontWeight.w800,
+      color: Colors.white,
+      maxWidth: col2W);
+
+  _paintText(canvas, 'Elev', Offset(col3X, labelY),
+      fontSize: 12.5, weight: FontWeight.w700, color: Colors.white70, maxWidth: col3W);
+  _paintText(canvas, elevStr, Offset(col3X, valY + 3),
+      fontSize: elevStr.length > 5 ? 18 : 20,
+      weight: FontWeight.w800,
+      color: Colors.white,
+      maxWidth: col3W);
 
   _paintText(
     canvas,
     'Time',
-    Offset(size.width - 134, labelY),
-    fontSize: 13,
+    Offset(col4X, labelY),
+    fontSize: 12.5,
     weight: FontWeight.w700,
     color: Colors.white70,
-    maxWidth: 110,
+    maxWidth: col4W,
     align: TextAlign.right,
   );
   _paintText(
     canvas,
-    RunRouteService.formatDuration(shownSec),
-    Offset(size.width - 134, valY + 3),
-    fontSize: 21,
+    timeStr,
+    Offset(col4X, valY + 3),
+    fontSize: timeStr.length > 5 ? 18 : 20,
     weight: FontWeight.w800,
     color: Colors.white,
-    maxWidth: 110,
+    maxWidth: col4W,
     align: TextAlign.right,
   );
 }

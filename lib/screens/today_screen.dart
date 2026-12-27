@@ -67,11 +67,9 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _handleDoneWithUndo(TempoItemModel item) async {
-    final prevState = widget.controller.completionStateFor(item.id, _now);
-    final prevStatus = item.status;
     final isRecurringDeadline =
         item.type == ItemType.deadline && item.repeatRule.isRepeating;
-    await widget.controller.markItemDone(item, day: _now);
+    final undo = await widget.controller.toggleItemDoneWithUndo(item, day: _now);
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -83,27 +81,8 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         action: SnackBarAction(
           label: 'Undo',
-          onPressed: () async {
-            if (isRecurringDeadline) {
-              await widget.controller.saveItem(item);
-            } else if (item.type == ItemType.routine ||
-                item.repeatRule.isRepeating) {
-              if (prevState == null) {
-                await widget.controller
-                    .setItemDoneExplicit(item, done: false, day: _now);
-              } else if (prevState == CompletionState.done) {
-                await widget.controller
-                    .setItemDoneExplicit(item, done: true, day: _now);
-              } else if (prevState == CompletionState.skipped) {
-                await widget.controller.markRoutineSkipped(item, day: _now);
-              }
-            } else {
-              await widget.controller.setItemDoneExplicit(
-                item,
-                done: prevStatus == ItemStatus.done,
-                day: _now,
-              );
-            }
+          onPressed: () {
+            undo();
           },
         ),
       ),
@@ -232,9 +211,21 @@ class _TodayScreenState extends State<TodayScreen> {
 
     final todayDeadlines = <TempoItemModel>[];
     final laterDeadlines = <TempoItemModel>[];
+    final todayDateKey = RepeatEngine.dateKey(_now);
+    final doneTodayIds = <String>{
+      for (final c in ctrl.completions)
+        if (c.state == CompletionState.done && c.dateKey == todayDateKey)
+          c.itemId,
+    };
+    final recordedCompletionIds = <String>{
+      for (final c in ctrl.completions) c.itemId,
+    };
     for (final d in allDeadlines) {
       if (d.isDone) {
-        if (RepeatEngine.dateOnly(d.updatedAt) == todayOnly) {
+        final completedToday = doneTodayIds.contains(d.id) ||
+            (!recordedCompletionIds.contains(d.id) &&
+                RepeatEngine.dateOnly(d.updatedAt) == todayOnly);
+        if (completedToday) {
           todayDeadlines.add(d);
         }
         continue;
@@ -1155,6 +1146,16 @@ class _TodayScreenState extends State<TodayScreen> {
                             onLongPress: () => _openSmartSnooze(r),
                             onSkipRoutine: () =>
                                 ctrl.markRoutineSkipped(r, day: _now),
+                            onStartStepTimer: r.routineSteps.isNotEmpty
+                                ? () => Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => RoutineStepTimerScreen(
+                                          controller: ctrl,
+                                          routine: r,
+                                        ),
+                                      ),
+                                    )
+                                : null,
                             onTapWithContext: (ctx) => _openItemDetail(ctx, r),
                           );
                         }),
@@ -1203,11 +1204,16 @@ class _TodayScreenState extends State<TodayScreen> {
               child: _showRestingItems
                   ? PorcelainGroupedList(
                       children: [
-                        ...restingSchedules.map(
-                          (occ) => TempoItemCard(
+                        ...restingSchedules.map((occ) {
+                          final state =
+                              ctrl.completionStateFor(occ.item.id, _now);
+                          final done = occ.item.repeatRule.isRepeating
+                              ? state == CompletionState.done
+                              : occ.item.isDone;
+                          return TempoItemCard(
                             grouped: true,
                             item: occ.item,
-                            isDone: occ.item.isDone,
+                            isDone: done,
                             now: _now,
                             showTypeInSubtitle: false,
                             onToggleDone: () => _handleDoneWithUndo(occ.item),
@@ -1215,8 +1221,8 @@ class _TodayScreenState extends State<TodayScreen> {
                             onLongPress: () => _openSmartSnooze(occ.item),
                             onTapWithContext: (ctx) =>
                                 _openItemDetail(ctx, occ.item),
-                          ),
-                        ),
+                          );
+                        }),
                         ...restingDeadlines.map(
                           (d) => TempoItemCard(
                             grouped: true,

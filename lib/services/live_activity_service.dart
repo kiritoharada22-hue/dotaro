@@ -313,6 +313,15 @@ class LiveActivityService {
     }
   }
 
+  /// Ends only Live Activities matching [kinds] (e.g. `['routine']`, `['focus']`)
+  /// so finishing one feature never kills another active session or Pinned item.
+  static Future<void> endKinds(List<String> kinds) async {
+    if (!_isIosDevice || kinds.isEmpty) return;
+    try {
+      await _channel.invokeMethod<bool>('endKinds', {'kinds': kinds});
+    } catch (_) {}
+  }
+
   static Future<void> endAll() async {
     if (!_isIosDevice) return;
     try {

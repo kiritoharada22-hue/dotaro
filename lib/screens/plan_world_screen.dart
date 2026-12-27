@@ -955,13 +955,25 @@ class _LifeWheelPainter extends CustomPainter {
   }
 }
 
-class _LibraryWithCustomTagsTab extends StatelessWidget {
+class _LibraryWithCustomTagsTab extends StatefulWidget {
   const _LibraryWithCustomTagsTab({required this.controller});
   final TempoController controller;
 
   @override
+  State<_LibraryWithCustomTagsTab> createState() =>
+      _LibraryWithCustomTagsTabState();
+}
+
+class _LibraryWithCustomTagsTabState extends State<_LibraryWithCustomTagsTab> {
+  String? _selectedCustomTag;
+
+  @override
   Widget build(BuildContext context) {
-    final los = controller.lifeOs;
+    final los = widget.controller.lifeOs;
+    final activeFilter = _selectedCustomTag != null &&
+            los.customTags.any((t) => t.name == _selectedCustomTag)
+        ? _selectedCustomTag
+        : null;
     return Column(
       children: [
         Padding(
@@ -970,7 +982,7 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
             children: [
               Expanded(
                 child: SizedBox(
-                  height: 32,
+                  height: 34,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: los.customTags.length + 1,
@@ -985,10 +997,24 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
                       }
                       final t = los.customTags[idx];
                       final col = Color(t.colorHex);
+                      final isSelected = activeFilter == t.name;
                       return InputChip(
                         avatar: CircleAvatar(backgroundColor: col, radius: 5),
                         label: Text(t.name),
-                        onDeleted: () => los.deleteCustomTag(t.id),
+                        selected: isSelected,
+                        selectedColor: col.withValues(alpha: 0.22),
+                        onSelected: (_) {
+                          SoundHaptics.tap();
+                          setState(() {
+                            _selectedCustomTag = isSelected ? null : t.name;
+                          });
+                        },
+                        onDeleted: () {
+                          if (_selectedCustomTag == t.name) {
+                            setState(() => _selectedCustomTag = null);
+                          }
+                          los.deleteCustomTag(t.id);
+                        },
                       );
                     },
                   ),
@@ -999,8 +1025,9 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
         ),
         Expanded(
           child: AllItemsScreen(
-            controller: controller,
+            controller: widget.controller,
             embeddedInShell: true,
+            externalTagFilter: activeFilter,
           ),
         ),
       ],
@@ -1073,7 +1100,7 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
                   setS(() => errorMsg = 'Enter a tag name.');
                   return;
                 }
-                controller.lifeOs.addCustomTag(ctrl.text, picked);
+                widget.controller.lifeOs.addCustomTag(ctrl.text, picked);
                 Navigator.of(ctx).pop();
               },
               child: const Text('Add'),

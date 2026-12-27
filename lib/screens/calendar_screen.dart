@@ -86,40 +86,22 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Future<void> _handleDoneWithUndo(TempoItemModel item) async {
     final ctrl = widget.controller;
-    final prevState = ctrl.completionStateFor(item.id, _selectedDay);
-    final prevStatus = item.status;
-    await ctrl.markItemDone(item, day: _selectedDay);
+    final isRecurringDeadline =
+        item.type == ItemType.deadline && item.repeatRule.isRepeating;
+    final undo = await ctrl.toggleItemDoneWithUndo(item, day: _selectedDay);
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Updated "${item.title}"'),
+        content: Text(
+          isRecurringDeadline
+              ? 'Completed "${item.title}" · advanced to next cycle'
+              : 'Updated "${item.title}"',
+        ),
         action: SnackBarAction(
           label: 'Undo',
-          onPressed: () async {
-            if (item.type == ItemType.routine || item.repeatRule.isRepeating) {
-              if (prevState == null) {
-                await ctrl.setItemDoneExplicit(
-                  item,
-                  done: false,
-                  day: _selectedDay,
-                );
-              } else if (prevState == CompletionState.done) {
-                await ctrl.setItemDoneExplicit(
-                  item,
-                  done: true,
-                  day: _selectedDay,
-                );
-              } else if (prevState == CompletionState.skipped) {
-                await ctrl.markRoutineSkipped(item, day: _selectedDay);
-              }
-            } else {
-              await ctrl.setItemDoneExplicit(
-                item,
-                done: prevStatus == ItemStatus.done,
-                day: _selectedDay,
-              );
-            }
+          onPressed: () {
+            undo();
           },
         ),
       ),
@@ -216,15 +198,47 @@ class _CalendarScreenState extends State<CalendarScreen> {
               selected: false,
               color: p.accent,
               onTap: () async {
-                final copied = await ctrl.copyWeekToNext(_selectedDay);
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  useRootNavigator: false,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Copy this week to next week?'),
+                    content: const Text(
+                      'Clones all active one-off schedules from this week into next week (repeating schedules already repeat automatically).',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Copy Week'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed != true) return;
+                final createdIds = await ctrl.copyWeekToNextWithIds(_selectedDay);
                 if (!context.mounted) return;
+                ScaffoldMessenger.of(context).clearSnackBars();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                      copied == 0
+                      createdIds.isEmpty
                           ? 'No one-off schedules in this week to copy (repeating events auto-repeat).'
-                          : 'Copied $copied schedule${copied > 1 ? 's' : ''} to next week.',
+                          : 'Copied ${createdIds.length} schedule${createdIds.length > 1 ? 's' : ''} to next week.',
                     ),
+                    action: createdIds.isEmpty
+                        ? null
+                        : SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () async {
+                              for (final id in createdIds) {
+                                await ctrl.deleteItem(id);
+                              }
+                            },
+                          ),
                   ),
                 );
               },
@@ -417,25 +431,64 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
+  DateTime? _cachedWeekMonday;
+  int _cachedWeekItemsIdentity = -1;
+  bool _cachedWeekHoliday = false;
+  List<({Set<ItemType> types, bool hasClash})>? _cachedWeekMeta;
+
+  List<({Set<ItemType> types, bool hasClash})> _weekMetaFor(DateTime monday) {
+    final s = widget.controller.settings;
+    final itemsIdentity = Object.hash(
+      widget.controller.items.length,
+      widget.controller.items.isEmpty
+          ? 0
+          : widget.controller.items.first.updatedAt.millisecondsSinceEpoch,
+      widget.controller.items.fold<int>(
+        0,
+        (acc, i) => acc ^ i.updatedAt.millisecondsSinceEpoch,
+      ),
+    );
+    if (_cachedWeekMonday == monday &&
+        _cachedWeekItemsIdentity == itemsIdentity &&
+        _cachedWeekHoliday == s.holidayMode &&
+        _cachedWeekMeta != null) {
+      return _cachedWeekMeta!;
+    }
+    final list = List.generate(7, (idx) {
+      final day = monday.add(Duration(days: idx));
+      final items = _itemsForDay(day);
+      final occs = RepeatEngine.schedulesForDay(
+        widget.controller.items,
+        day,
+        holidayMode: s.holidayMode,
+        holidayStart: s.holidayStart,
+        holidayEnd: s.holidayEnd,
+      );
+      return (
+        types: items.map((i) => i.type).toSet(),
+        hasClash: RepeatEngine.detectClashes(occs).isNotEmpty,
+      );
+    });
+    _cachedWeekMonday = monday;
+    _cachedWeekItemsIdentity = itemsIdentity;
+    _cachedWeekHoliday = s.holidayMode;
+    _cachedWeekMeta = list;
+    return list;
+  }
+
   Widget _buildWeekStrip(BuildContext context, TempoPalette p) {
     final monday = _mondayOf(_selectedDay);
     final today = RepeatEngine.dateOnly(DateTime.now());
-    final s = widget.controller.settings;
+    final weekMeta = _weekMetaFor(monday);
 
     return Row(
       children: List.generate(7, (idx) {
         final day = monday.add(Duration(days: idx));
         final selected = day == _selectedDay;
         final isToday = day == today;
-        final items = _itemsForDay(day);
-        final occs = RepeatEngine.schedulesForDay(
-          widget.controller.items,
-          day,
-          holidayMode: s.holidayMode,
-          holidayStart: s.holidayStart,
-          holidayEnd: s.holidayEnd,
-        );
-        final hasClash = RepeatEngine.detectClashes(occs).isNotEmpty;
+        final meta = weekMeta[idx];
+        final types = meta.types;
+        final hasClash = meta.hasClash;
 
         return Expanded(
           child: Padding(
@@ -471,11 +524,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      if (items.any((i) => i.type == ItemType.schedule))
+                      if (types.contains(ItemType.schedule))
                         _Dot(color: selected ? Colors.white : p.schedule),
-                      if (items.any((i) => i.type == ItemType.deadline))
+                      if (types.contains(ItemType.deadline))
                         _Dot(color: selected ? p.sunshine : p.deadline),
-                      if (items.any((i) => i.type == ItemType.routine))
+                      if (types.contains(ItemType.routine))
                         _Dot(
                           color: selected
                               ? const Color(0xFFD5F3E4)

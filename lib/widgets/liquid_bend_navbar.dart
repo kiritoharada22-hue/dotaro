@@ -153,10 +153,16 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
     final box = context.findRenderObject() as RenderBox?;
     if (box == null) return;
     final local = box.globalToLocal(details.globalPosition);
+    final cx = stageW / 2.0;
+    final scaleFit = (stageW / 374.0).clamp(0.84, 1.0);
     final positions = _outerWorldPositions(stageW);
     DotaroWorld? best;
     var bestDist = 42.0;
-    for (final (world, pos) in positions) {
+    for (final (world, rawPos) in positions) {
+      final pos = Offset(
+        cx + (rawPos.dx - cx) * scaleFit,
+        _cyOpen - (_cyOpen - rawPos.dy) * scaleFit,
+      );
       final d = (local - pos).distance;
       if (d < bestDist) {
         bestDist = d;

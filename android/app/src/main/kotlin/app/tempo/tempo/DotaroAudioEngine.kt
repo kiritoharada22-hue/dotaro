@@ -40,8 +40,8 @@ import kotlin.random.Random
  *    + AudioFocus + MediaStyle Lock Screen Notification (artwork, Play/Pause/Prev/Next/Stop).
  */
 object DotaroAudioEngine {
-    private const val MEDIA_CHANNEL_ID = "dotaro_media_player_v31"
-    private const val MEDIA_NOTIF_ID = 774201
+    internal const val MEDIA_CHANNEL_ID = "dotaro_media_player_v31"
+    internal const val MEDIA_NOTIF_ID = 774201
     private const val ACTION_PLAY_PAUSE = "app.dotaro.media.PLAY_PAUSE"
     private const val ACTION_NEXT = "app.dotaro.media.NEXT"
     private const val ACTION_PREV = "app.dotaro.media.PREV"
@@ -68,14 +68,21 @@ object DotaroAudioEngine {
     private var currentArtist = "Dotaro Focus Studio"
     private var currentDurationSec = 0.0
     private var currentHasQueue = false
-    private var currentArtwork: Bitmap? = null
+    @Volatile private var currentArtwork: Bitmap? = null
+    @Volatile private var resumeOnAudioFocusGain: Boolean = false
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeOnAudioFocusGain = false
                 if (isStreamPlaying) {
                     mainHandler.post { pauseStream() }
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isStreamPlaying) {
+                    resumeOnAudioFocusGain = true
+                    mainHandler.post { pauseStream(keepTransientResume = true) }
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -87,6 +94,10 @@ object DotaroAudioEngine {
                 try {
                     mediaPlayer?.setVolume(streamVolume, streamVolume)
                 } catch (_: Throwable) {}
+                if (resumeOnAudioFocusGain) {
+                    resumeOnAudioFocusGain = false
+                    mainHandler.post { resumeStream() }
+                }
             }
         }
     }
@@ -243,21 +254,8 @@ object DotaroAudioEngine {
         session.isActive = true
     }
 
-    private fun updateMediaMetadataAndNotification() {
-        val ctx = appContext ?: return
-        val session = mediaSession ?: return
-        val metaBuilder = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
-        if (currentDurationSec > 1.0) {
-            metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, (currentDurationSec * 1000.0).toLong())
-        }
-        currentArtwork?.let {
-            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
-        }
-        session.setMetadata(metaBuilder.build())
-
-        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    internal fun buildCurrentNotification(ctx: Context): Notification? {
+        val session = mediaSession ?: return null
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val openIntent = PendingIntent.getActivity(ctx, 10, Intent(ctx, MainActivity::class.java), flags)
         val prevPi = PendingIntent.getBroadcast(ctx, 11, Intent(ACTION_PREV).setPackage(ctx.packageName), flags)
@@ -331,13 +329,38 @@ object DotaroAudioEngine {
         }
 
         currentArtwork?.let { builder.setLargeIcon(it) }
+        return builder.build()
+    }
+
+    private fun updateMediaMetadataAndNotification() {
+        val ctx = appContext ?: return
+        val session = mediaSession ?: return
+        val metaBuilder = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
+        if (currentDurationSec > 1.0) {
+            metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, (currentDurationSec * 1000.0).toLong())
+        }
+        currentArtwork?.let {
+            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+        }
+        session.setMetadata(metaBuilder.build())
+
+        val notif = buildCurrentNotification(ctx) ?: return
+        if (isStreamPlaying) {
+            DotaroMediaService.syncForeground(ctx)
+        } else {
+            DotaroMediaService.stop(ctx)
+        }
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         try {
-            nm.notify(MEDIA_NOTIF_ID, builder.build())
+            nm.notify(MEDIA_NOTIF_ID, notif)
         } catch (_: Throwable) {}
     }
 
     private fun cancelMediaNotification() {
         val ctx = appContext ?: return
+        DotaroMediaService.stop(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         try { nm?.cancel(MEDIA_NOTIF_ID) } catch (_: Throwable) {}
         mediaSession?.isActive = false
@@ -495,7 +518,11 @@ object DotaroAudioEngine {
                 val bmp = fetchDownsampledArtwork(artworkUrl)
                 if (bmp != null && streamGeneration.get() == myGen) {
                     currentArtwork = bmp
-                    mainHandler.post { updateMediaMetadataAndNotification() }
+                    // Only push notification if stream is already prepared so we never flash
+                    // a fake PAUSED card while the track is still buffering!
+                    if (isPrepared) {
+                        mainHandler.post { updateMediaMetadataAndNotification() }
+                    }
                 }
             }.apply { isDaemon = true; start() }
         }
@@ -557,7 +584,9 @@ object DotaroAudioEngine {
                 setOnCompletionListener {
                     if (streamGeneration.get() == myGen) {
                         isStreamPlaying = false
+                        resumeOnAudioFocusGain = false
                         updateMediaSessionState(false, 0L)
+                        updateMediaMetadataAndNotification()
                         onStreamStateChanged?.invoke("ended")
                     }
                 }
@@ -573,9 +602,12 @@ object DotaroAudioEngine {
         }
     }
 
-    fun pauseStream() {
+    fun pauseStream(keepTransientResume: Boolean = false) {
         val mp = mediaPlayer ?: return
         if (!isPrepared) return
+        if (!keepTransientResume) {
+            resumeOnAudioFocusGain = false
+        }
         try {
             if (mp.isPlaying) mp.pause()
             isStreamPlaying = false
@@ -589,6 +621,7 @@ object DotaroAudioEngine {
     fun resumeStream() {
         val mp = mediaPlayer ?: return
         if (!isPrepared) return
+        resumeOnAudioFocusGain = false
         try {
             requestMusicAudioFocus()
             mp.start()
@@ -625,6 +658,7 @@ object DotaroAudioEngine {
         streamGeneration.incrementAndGet()
         isPrepared = false
         isStreamPlaying = false
+        resumeOnAudioFocusGain = false
         mainHandler.removeCallbacks(positionTicker)
         try { mediaPlayer?.stop() } catch (_: Throwable) {}
         try { mediaPlayer?.release() } catch (_: Throwable) {}

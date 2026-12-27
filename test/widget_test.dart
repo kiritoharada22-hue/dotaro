@@ -1811,6 +1811,115 @@ void main() {
       final manifest =
           File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, contains('android:scheme="dotaro"'));
+      expect(manifest, contains('FOREGROUND_SERVICE_MEDIA_PLAYBACK'));
+      expect(manifest, contains('.DotaroMediaService'));
+    });
+
+    test('Dotaro v3.1 full-codebase audit regressions: Spotify short links, recurring/bill Undo, Auto-Fit, native guards', () async {
+      // 1. Spotify mobile short links parse as Spotify (not direct audio) so redirect resolver executes
+      final shortSp = MediaLinkParser.parse('https://spotify.link/abc123XYZ');
+      expect(shortSp.platform, FocusMediaPlatform.spotify);
+      expect(shortSp.isDirectAudio, isFalse);
+      final spotiFi = MediaLinkParser.parse('https://spoti.fi/3XyZ12');
+      expect(spotiFi.platform, FocusMediaPlatform.spotify);
+      expect(spotiFi.isDirectAudio, isFalse);
+
+      // 2. Unified toggleItemDoneWithUndo restores BOTH recurring deadline dueAt AND 2-way linked Vault bill + auto-expense!
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+
+      final due = DateTime(2026, 12, 28, 18, 0);
+      final dl = TempoItemModel(
+        id: 'bill-dl-1',
+        type: ItemType.deadline,
+        title: 'Pay Fiber Wi-Fi',
+        dueAt: due,
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.monthly),
+        updatedAt: due,
+      );
+      await ctrl.saveItem(dl);
+      await ctrl.lifeOs.addBillDeadline(
+        title: 'Fiber Wi-Fi',
+        amount: 55,
+        dueDate: due,
+        recurringMonthly: true,
+        linkedDeadlineId: dl.id,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(ctrl.lifeOs.expenses, isEmpty);
+      final undo = await ctrl.toggleItemDoneWithUndo(dl, day: due);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      // Deadline rolled to Jan 28 AND bill rolled + expense logged
+      final rolledDl = (await db.getAllItems()).firstWhere((i) => i.id == dl.id);
+      expect(rolledDl.dueAt!.month, 1);
+      expect(ctrl.lifeOs.expenses.length, 1);
+      expect(ctrl.lifeOs.bills.first.dueDate.month, 1);
+
+      // Undo must restore original Dec 28 deadline, original Dec 28 bill, AND remove auto-logged expense!
+      await undo();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final restoredDl = (await db.getAllItems()).firstWhere((i) => i.id == dl.id);
+      expect(restoredDl.dueAt, due);
+      expect(ctrl.lifeOs.expenses, isEmpty);
+      expect(ctrl.lifeOs.bills.first.dueDate, due);
+
+      // 3. Auto-Fit Today avoids colliding with a repeating schedule anchored on an earlier day!
+      final clock = DateTime(2026, 12, 28, 10, 0);
+      final recurringMeeting = TempoItemModel(
+        id: 'rep-meet',
+        type: ItemType.schedule,
+        title: 'Daily Standup',
+        startAt: DateTime(2026, 12, 20, 10, 0), // Anchored 8 days ago!
+        endAt: DateTime(2026, 12, 20, 11, 0),
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.daily),
+        updatedAt: clock,
+      );
+      final missedTask = TempoItemModel(
+        id: 'late-oneoff',
+        type: ItemType.schedule,
+        title: 'Design Critique',
+        startAt: DateTime(2026, 12, 28, 8, 0),
+        endAt: DateTime(2026, 12, 28, 9, 0),
+        updatedAt: clock,
+      );
+      await db.upsertItemsBatch([recurringMeeting, missedTask]);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      final movedOrig = await ctrl.autoFitTodaySchedules(now: clock);
+      expect(movedOrig.length, 1);
+      final reflowed =
+          (await db.getAllItems()).firstWhere((i) => i.id == 'late-oneoff');
+      // Must be scheduled AFTER 11:00 standup (11:10), NOT colliding at 10:00!
+      expect(reflowed.startAt!.isAfter(DateTime(2026, 12, 28, 10, 59)), isTrue);
+
+      // 4. Native iOS & Android audio/LiveActivity/CI safeguards verified in source
+      final iosAudio =
+          File('ios/Runner/DotaroAudioEngine.swift').readAsStringSync();
+      expect(iosAudio, contains('forcePrimaryMusic: true'));
+      final appDel = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+      expect(appDel, contains('case "endKinds":'));
+      final androidAudio = File(
+        'android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt',
+      ).readAsStringSync();
+      expect(androidAudio, contains('resumeOnAudioFocusGain'));
+      expect(androidAudio, contains('DotaroMediaService.syncForeground'));
+      expect(
+        File('android/app/src/main/kotlin/app/tempo/tempo/DotaroMediaService.kt')
+            .existsSync(),
+        isTrue,
+      );
+      final scanDart =
+          File('lib/screens/timetable_scan_screen.dart').readAsStringSync();
+      expect(scanDart, isNot(contains('Linear Algebra')));
+      final ciYml = File('.github/workflows/ci.yml').readAsStringSync();
+      expect(ciYml, contains('runs-on: macos-15'));
+      expect(ciYml, isNot(contains('branches: [ main')));
     });
   });
 }

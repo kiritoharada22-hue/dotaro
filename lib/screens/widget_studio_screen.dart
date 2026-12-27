@@ -1,4 +1,5 @@
-﻿import 'package:lucide_icons_flutter/lucide_icons.dart';
+﻿import 'package:flutter/foundation.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/tempo_controller.dart';
@@ -77,7 +78,9 @@ class WidgetStudioScreen extends StatelessWidget {
                             const SizedBox(width: 7),
                             Expanded(
                               child: Text(
-                                'HOW TO ADD ALL 8 HOME & 6 LOCK WIDGETS',
+                                defaultTargetPlatform == TargetPlatform.android
+                                    ? 'HOW TO ADD ALL 3 ANDROID HOME WIDGETS'
+                                    : 'HOW TO ADD ALL 8 HOME & 6 LOCK WIDGETS',
                                 style: Theme.of(context)
                                     .textTheme
                                     .labelSmall
@@ -91,15 +94,27 @@ class WidgetStudioScreen extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          '1. Home Screen (Small · Medium · Large 4×4): Long-press any empty space → tap + → search "Dotaro" → swipe sideways across all 8 widget cards.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          '2. Lock Screen (6 Info-Dense Widgets): Long-press Lock Screen → Customize → Lock Screen → tap below the clock → search "Dotaro" → swipe sideways for Rings, Command Strip, Live Deadline, Fuel, Fitness & Vault.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                        if (defaultTargetPlatform == TargetPlatform.android) ...[
+                          Text(
+                            '1. Home Screen (Today · Countdown · Checklist): Long-press any empty space on your Home Screen → tap Widgets → find "Dotaro" → drag Today, Deadline Countdown, or Interactive Daily Routines onto your screen.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '2. Interactive Taps: Check off daily routines straight from the Checklist widget without opening the app.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ] else ...[
+                          Text(
+                            '1. Home Screen (Small · Medium · Large 4×4): Long-press any empty space → tap + → search "Dotaro" → swipe sideways across all 8 widget cards.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '2. Lock Screen (6 Info-Dense Widgets): Long-press Lock Screen → Customize → Lock Screen → tap below the clock → search "Dotaro" → swipe sideways for Rings, Command Strip, Live Deadline, Fuel, Fitness & Vault.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         ClayButton(
                           label: 'Sync All Widgets Now',
@@ -116,9 +131,12 @@ class WidgetStudioScreen extends StatelessWidget {
                             );
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
+                                SnackBar(
                                   content: Text(
-                                    'Synced Dotaro v3.1 snapshot to all 8 Home & 6 Lock Screen widgets.',
+                                    defaultTargetPlatform ==
+                                            TargetPlatform.android
+                                        ? 'Synced Dotaro v3.1 snapshot to your 3 Android Home Screen widgets.'
+                                        : 'Synced Dotaro v3.1 snapshot to all 8 Home & 6 Lock Screen widgets.',
                                   ),
                                 ),
                               );

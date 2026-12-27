@@ -11,6 +11,8 @@ import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
+import 'add_edit_sheet.dart';
+import 'item_detail_screen.dart';
 import 'weekly_rhythm_screen.dart';
 
 /// Routines Consistency Heatmap, Streaks & Step Timers.
@@ -293,51 +295,103 @@ class RoutinesHubScreen extends StatelessWidget {
 
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: ClayCard(
-                          accentColor: p.routine,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      r.title,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleLarge,
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: p.routineSoft,
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(LucideIcons.flame,
-                                            size: 14, color: p.routine),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          r.repeatRule.frequency ==
-                                                  RepeatFrequency.timesPerWeek
-                                              ? '${stats.weeklyDoneCount}/${r.repeatRule.timesPerWeek ?? 3} wk'
-                                              : '${stats.currentStreak}d',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            color: p.routine,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                        child: Builder(
+                          builder: (cardCtx) => ClayCard(
+                            accentColor: p.routine,
+                            onTap: () => ClayMorphRoute.pushFromContext<void>(
+                              originContext: cardCtx,
+                              sourceColor: p.routineCard,
+                              sourceRadius: 24,
+                              builder: (_) => ItemDetailScreen(
+                                controller: controller,
+                                itemId: r.id,
                               ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        r.title,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge,
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.routineSoft,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(LucideIcons.flame,
+                                              size: 14, color: p.routine),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            r.repeatRule.frequency ==
+                                                    RepeatFrequency.timesPerWeek
+                                                ? '${stats.weeklyDoneCount}/${r.repeatRule.timesPerWeek ?? 3} wk'
+                                                : '${stats.currentStreak}d',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: p.routine,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      tooltip: 'Edit routine',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => AddEditItemSheet.show(
+                                        cardCtx,
+                                        controller: controller,
+                                        existing: r,
+                                        sourceColor: p.routine,
+                                      ),
+                                      icon: Icon(
+                                        LucideIcons.pencil,
+                                        size: 15,
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Delete routine',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
+                                        await controller.deleteItem(r.id);
+                                        messenger.clearSnackBars();
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content:
+                                                Text('Deleted "${r.title}"'),
+                                            action: SnackBarAction(
+                                              label: 'Undo',
+                                              onPressed: () => controller
+                                                  .restoreSoftDeleted(r),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      icon: Icon(
+                                        LucideIcons.trash2,
+                                        size: 15,
+                                        color: p.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               const SizedBox(height: 10),
                               Row(
                                 children: [
@@ -514,6 +568,7 @@ class RoutinesHubScreen extends StatelessWidget {
                               ),
                             ],
                           ),
+                        ),
                         ),
                       );
                     }),
@@ -833,6 +888,7 @@ class _RoutineStepTimerScreenState extends State<RoutineStepTimerScreen>
   int _stepIndex = 0;
   late int _pausedRemaining;
   DateTime? _stepEndsAt;
+  bool _islandStarted = false;
 
   bool get _running => _stepEndsAt != null;
 
@@ -865,7 +921,9 @@ class _RoutineStepTimerScreenState extends State<RoutineStepTimerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    LiveActivityService.endAll();
+    if (_islandStarted) {
+      LiveActivityService.endKinds(const ['routine']);
+    }
     super.dispose();
   }
 
@@ -881,6 +939,7 @@ class _RoutineStepTimerScreenState extends State<RoutineStepTimerScreen>
   }
 
   void _syncStepIsland() {
+    _islandStarted = true;
     final step = _steps[_stepIndex];
     final now = DateTime.now();
     final rem = _remaining;
@@ -942,7 +1001,8 @@ class _RoutineStepTimerScreenState extends State<RoutineStepTimerScreen>
         _stepEndsAt = null;
         _pausedRemaining = 0;
       });
-      await LiveActivityService.endAll();
+      await LiveActivityService.endKinds(const ['routine']);
+      _islandStarted = false;
       await widget.controller.markItemDone(widget.routine);
       if (mounted) {
         SoundHaptics.celebrate();

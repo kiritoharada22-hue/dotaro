@@ -157,9 +157,13 @@ class _ProportionalDayTimelineState extends State<ProportionalDayTimeline> {
                     .clamp(25, 12 * 60);
                 final top = (startMins / 60.0 * _hourHeight)
                     .clamp(0.0, canvasHeight - 54);
-                final height = math.max(
+                final rawHeight = math.max(
                   54.0,
                   (durMins / 60.0 * _hourHeight) - 3.0,
+                );
+                final height = math.min(
+                  rawHeight,
+                  math.max(54.0, canvasHeight - top),
                 );
                 final colW =
                     (trackWidth - (b.colCount - 1) * 6) / b.colCount;

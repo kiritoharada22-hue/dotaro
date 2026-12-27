@@ -351,7 +351,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
   Future<void> _toggleVoice() async {
     if (_listeningVoice) {
       await widget.controller.voiceService.stop();
-      setState(() => _listeningVoice = false);
+      if (mounted) setState(() => _listeningVoice = false);
       return;
     }
     setState(() => _listeningVoice = true);
@@ -407,7 +407,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
       firstDate: DateTime(2023),
       lastDate: DateTime(2035),
     );
-    if (picked != null) setState(() => _primaryDate = picked);
+    if (picked != null && mounted) setState(() => _primaryDate = picked);
   }
 
   Future<void> _pickTime({bool isEnd = false}) async {
@@ -423,7 +423,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
       accentColor: accent,
       showQuickJumps: !isEnd,
     );
-    if (res == null) return;
+    if (res == null || !mounted) return;
     setState(() {
       if (isEnd) {
         _endTime = res.time;
@@ -469,7 +469,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
       title: 'Start-By Reminder Time',
       showQuickJumps: false,
     );
-    if (res == null) return;
+    if (res == null || !mounted) return;
     setState(() {
       _startByAt =
           DateTime(d.year, d.month, d.day, res.time.hour, res.time.minute);
@@ -517,7 +517,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
     ).whenComplete(() {
       Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
     });
-    if (title != null && title.isNotEmpty) {
+    if (title != null && title.isNotEmpty && mounted) {
       setState(() => _subtasks.add(Subtask(id: _uuid.v4(), title: title)));
     }
   }
@@ -558,7 +558,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         ],
       ),
     );
-    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
+    if (ok == true && titleCtrl.text.trim().isNotEmpty && mounted) {
       final mins = (int.tryParse(minsCtrl.text.trim()) ?? 5).clamp(1, 180);
       setState(() {
         _routineSteps.add(
@@ -610,7 +610,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         ],
       ),
     );
-    if (ok == true && urlCtrl.text.trim().isNotEmpty) {
+    if (ok == true && urlCtrl.text.trim().isNotEmpty && mounted) {
       setState(() {
         _links.add(
           ItemLink(
@@ -631,7 +631,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
   Future<void> _pickAttachment() async {
     try {
       final f = await FilePicker.pickFile();
-      if (f != null) {
+      if (f != null && mounted) {
         setState(() {
           _attachments.add(
             ItemAttachment(
@@ -1307,22 +1307,35 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
-                              children: ItemTag.values.map((t) {
-                                final c = switch (t) {
-                                  ItemTag.work => p.schedule,
-                                  ItemTag.study => p.accent,
-                                  ItemTag.health => p.routine,
-                                  ItemTag.personal => p.sunshine,
-                                };
-                                return ClayChip(
-                                  label: '#${t.label}',
-                                  selected: _tag == t.key,
-                                  color: c,
-                                  onTap: () => setState(
-                                    () => _tag = _tag == t.key ? null : t.key,
-                                  ),
-                                );
-                              }).toList(),
+                              children: [
+                                ...ItemTag.values.map((t) {
+                                  final c = switch (t) {
+                                    ItemTag.work => p.schedule,
+                                    ItemTag.study => p.accent,
+                                    ItemTag.health => p.routine,
+                                    ItemTag.personal => p.sunshine,
+                                  };
+                                  return ClayChip(
+                                    label: '#${t.label}',
+                                    selected: _tag == t.key,
+                                    color: c,
+                                    onTap: () => setState(
+                                      () => _tag = _tag == t.key ? null : t.key,
+                                    ),
+                                  );
+                                }),
+                                ...widget.controller.lifeOs.customTags.map((ct) {
+                                  return ClayChip(
+                                    label: '#${ct.name}',
+                                    selected: _tag == ct.name,
+                                    color: Color(ct.colorHex),
+                                    onTap: () => setState(
+                                      () =>
+                                          _tag = _tag == ct.name ? null : ct.name,
+                                    ),
+                                  );
+                                }),
+                              ],
                             ),
                             const Divider(height: 24),
 
@@ -1698,7 +1711,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                     firstDate: _primaryDate,
                                     lastDate: DateTime(2036),
                                   );
-                                  if (picked != null) {
+                                  if (picked != null && mounted) {
                                     setState(() => _repeatEndDate = picked);
                                   }
                                 },

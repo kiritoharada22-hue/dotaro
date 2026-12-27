@@ -301,9 +301,23 @@ class ItemDetailScreen extends StatelessWidget {
                         icon: isDone ? LucideIcons.rotateCcw : LucideIcons.check,
                         color: isDone ? p.textMuted : p.routine,
                         compact: true,
-                        onPressed: () {
+                        onPressed: () async {
                           SoundHaptics.checkDone();
-                          controller.markItemDone(item);
+                          final undo =
+                              await controller.toggleItemDoneWithUndo(item);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).clearSnackBars();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Updated "${item.title}"'),
+                              action: SnackBarAction(
+                                label: 'Undo',
+                                onPressed: () {
+                                  undo();
+                                },
+                              ),
+                            ),
+                          );
                         },
                       ),
                       ClayChip(
@@ -402,17 +416,18 @@ class ItemDetailScreen extends StatelessWidget {
                           color: p.accent,
                           onTap: () async {
                             SoundHaptics.tap();
+                            final wasPinned =
+                                controller.pinnedIslandItemId == item.id;
                             final pinned =
                                 await controller.pinItemToDynamicIsland(item);
                             if (context.mounted) {
+                              final msg = pinned
+                                  ? 'Pinned "${item.title}" to Dynamic Island.'
+                                  : (wasPinned
+                                      ? 'Removed from Dynamic Island.'
+                                      : 'Enable Live Activities in iOS Settings → Dotaro to pin items.');
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    pinned
-                                        ? 'Pinned "${item.title}" to Dynamic Island.'
-                                        : 'Removed from Dynamic Island.',
-                                  ),
-                                ),
+                                SnackBar(content: Text(msg)),
                               );
                             }
                           },
@@ -649,10 +664,17 @@ class ItemDetailScreen extends StatelessWidget {
                               onTap: () async {
                                 if (!kIsWeb && att.path.isNotEmpty) {
                                   try {
+                                    final box =
+                                        context.findRenderObject() as RenderBox?;
+                                    final origin = (box != null && box.hasSize)
+                                        ? box.localToGlobal(Offset.zero) &
+                                            box.size
+                                        : const Rect.fromLTWH(0, 0, 120, 120);
                                     await SharePlus.instance.share(
                                       ShareParams(
                                         files: [XFile(att.path)],
                                         text: att.name,
+                                        sharePositionOrigin: origin,
                                       ),
                                     );
                                     return;

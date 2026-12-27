@@ -125,10 +125,10 @@ import WidgetKit
 
       Task {
         if let existing = Activity<DotaroActivityAttributes>.activities.first {
-          // Only elevate if not interrupting an active GPS run, Gym rest, or Focus session
+          // Only elevate if not interrupting an active GPS run, Gym rest, Focus, or manually Pinned item
           let activeKind = existing.content.state.kind
           let replaceable: Set<String> = [
-            "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "sidestore", "pinned"
+            "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "sidestore"
           ]
           if replaceable.contains(activeKind) {
             await existing.update(activityContent)
@@ -502,6 +502,17 @@ import WidgetKit
           } else {
             result(false)
           }
+        }
+
+      case "endKinds":
+        let kinds = Set((call.arguments as? [String: Any])?["kinds"] as? [String] ?? [])
+        Task {
+          for activity in Activity<DotaroActivityAttributes>.activities {
+            if kinds.isEmpty || kinds.contains(activity.content.state.kind) {
+              await activity.end(nil, dismissalPolicy: .immediate)
+            }
+          }
+          result(true)
         }
 
       case "endAll":
