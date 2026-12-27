@@ -1136,7 +1136,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
         ? RunRouteService.formatDuration(los.runElapsedSec)
         : (guide != null ? '~${guide.estimatedMinutes}m' : '00:00');
     final modeCaption = los.runActive
-        ? (los.runAutoPaused ? 'Paused' : 'Live')
+        ? (los.runPaused ? 'Paused' : 'Live')
         : (guide != null ? 'Route' : 'Distance');
 
     return ClipRRect(
@@ -1440,7 +1440,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                     const SizedBox(width: 6),
                     Text(
                       los.runActive
-                          ? (los.runAutoPaused ? 'AUTO-PAUSED' : 'LIVE GPS')
+                          ? (los.runPaused ? 'PAUSED' : 'LIVE GPS')
                           : (los.hasRealGpsFix ? 'GPS READY' : 'LOCATE GPS'),
                       style: const TextStyle(
                         color: Colors.white,
@@ -1595,78 +1595,56 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
             ),
             const SizedBox(height: 10),
 
-            // Sleek Compact Run Action Strip (100% Real GPS + Smart Auto-Pause — zero Demo clutter!)
+            // Sleek Compact Run Action Strip (100% Continuous Strava GPS timing)
             ClayCard(
               borderRadius: 22,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: !los.runActive
-                  ? Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFFFC4C02),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 11,
-                              ),
-                            ),
-                            onPressed: () async {
-                              SoundHaptics.tap();
-                              final ok = await los.startMorningRun();
-                              if (!ok && context.mounted) {
-                                final msg = los.gpsStatusError ??
-                                    'Enable Location Services to record a real GPS run.';
-                                final messenger = ScaffoldMessenger.of(context);
-                                messenger.clearSnackBars();
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    behavior: SnackBarBehavior.floating,
-                                    duration: const Duration(seconds: 4),
-                                    content: Text(msg),
-                                    action: kIsWeb
-                                        ? null
-                                        : SnackBarAction(
-                                            label: 'Settings',
-                                            onPressed: () async {
-                                              try {
-                                                await Geolocator
-                                                    .openAppSettings();
-                                              } catch (_) {}
-                                            },
-                                          ),
-                                  ),
-                                );
-                              }
-                            },
-                            icon: const Icon(LucideIcons.play, size: 15),
-                            label: const Text(
-                              'Start Run',
-                              maxLines: 1,
-                              softWrap: false,
-                            ),
+                  ? SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFFC4C02),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        ClayChip(
-                          label: los.prefs.runAutoPauseEnabled
-                              ? 'Auto-Pause'
-                              : 'Manual',
-                          icon: LucideIcons.pauseCircle,
-                          selected: los.prefs.runAutoPauseEnabled,
-                          color: const Color(0xFFFC4C02),
-                          onTap: () {
-                            SoundHaptics.tap();
-                            los.updatePrefs(
-                              los.prefs.copyWith(
-                                runAutoPauseEnabled:
-                                    !los.prefs.runAutoPauseEnabled,
+                        onPressed: () async {
+                          SoundHaptics.tap();
+                          final ok = await los.startMorningRun();
+                          if (!ok && context.mounted) {
+                            final msg = los.gpsStatusError ??
+                                'Enable Location Services to record a real GPS run.';
+                            final messenger = ScaffoldMessenger.of(context);
+                            messenger.clearSnackBars();
+                            messenger.showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                duration: const Duration(seconds: 4),
+                                content: Text(msg),
+                                action: kIsWeb
+                                    ? null
+                                    : SnackBarAction(
+                                        label: 'Settings',
+                                        onPressed: () async {
+                                          try {
+                                            await Geolocator.openAppSettings();
+                                          } catch (_) {}
+                                        },
+                                      ),
                               ),
                             );
-                          },
+                          }
+                        },
+                        icon: const Icon(LucideIcons.play, size: 15),
+                        label: const Text(
+                          'Start GPS Run',
+                          maxLines: 1,
+                          softWrap: false,
                         ),
-                      ],
+                      ),
                     )
                   : Row(
                       children: [
@@ -3156,7 +3134,9 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Good Morning · Auto-logged ${wakeBanner.hours.toStringAsFixed(1)}h',
+                        wakeBanner.autoDetected
+                            ? 'Good Morning · Auto-logged ${wakeBanner.hours.toStringAsFixed(1)}h'
+                            : 'Good Morning · Logged ${wakeBanner.hours.toStringAsFixed(1)}h',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
@@ -3210,7 +3190,6 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
             valueListenable: los.liveTickNotifier,
             builder: (context, _, _) => _ActiveIdleSessionCard(
               session: active,
-              onConfirm: los.confirmActiveIdleSession,
               onCancel: los.cancelActiveIdleSession,
               onFinish: () => los.finishActiveIdleSession(),
             ),
@@ -3921,13 +3900,11 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
 class _ActiveIdleSessionCard extends StatelessWidget {
   const _ActiveIdleSessionCard({
     required this.session,
-    required this.onConfirm,
     required this.onCancel,
     required this.onFinish,
   });
 
   final ActiveIdleSession session;
-  final VoidCallback onConfirm;
   final VoidCallback onCancel;
   final VoidCallback onFinish;
 

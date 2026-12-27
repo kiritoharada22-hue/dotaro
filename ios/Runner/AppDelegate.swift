@@ -95,6 +95,10 @@ import WidgetKit
         badge = "D-DAY"
         accent = "terracotta"
         kind = "countdown"
+      } else if lower.contains("sidestore") || lower.contains("refresh dotaro") {
+        badge = "SIDESTORE"
+        accent = "amber"
+        kind = "alert"
       } else if lower.contains("due") || lower.contains("deadline") {
         badge = "DEADLINE"
         accent = "terracotta"
@@ -229,8 +233,11 @@ import WidgetKit
       return
     }
     let fps = Int32((args["fps"] as? NSNumber)?.intValue ?? 15)
-    let width = (args["width"] as? NSNumber)?.intValue ?? 600
-    let height = (args["height"] as? NSNumber)?.intValue ?? 750
+    let rawW = (args["width"] as? NSNumber)?.intValue ?? 540
+    let rawH = (args["height"] as? NSNumber)?.intValue ?? 676
+    // H.264 (4:2:0 YUV) strictly requires even width & height!
+    let width = max(2, (rawW / 2) * 2)
+    let height = max(2, (rawH / 2) * 2)
 
     DispatchQueue.global(qos: .userInitiated).async {
       let outUrl = URL(fileURLWithPath: outputPath)
@@ -267,9 +274,12 @@ import WidgetKit
 
         let frameDuration = CMTime(value: 1, timescale: max(1, fps))
         for (idx, path) in framePaths.enumerated() {
-          while !input.isReadyForMoreMediaData {
+          var waitTicks = 0
+          while !input.isReadyForMoreMediaData && writer.status == .writing && waitTicks < 400 {
             Thread.sleep(forTimeInterval: 0.005)
+            waitTicks += 1
           }
+          if writer.status != .writing { break }
           guard let img = UIImage(contentsOfFile: path)?.cgImage,
                 let pool = adaptor.pixelBufferPool else { continue }
           var bufferOpt: CVPixelBuffer?

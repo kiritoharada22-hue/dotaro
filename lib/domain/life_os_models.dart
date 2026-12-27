@@ -1876,7 +1876,6 @@ class LifeOsPreferences {
     this.showGlanceStrip = true,
     this.dynamicIslandForAllAlerts = true,
     this.hydrationRemindersEnabled = true,
-    this.runAutoPauseEnabled = true,
     this.sideStoreReminderEnabled = false,
     this.sideStoreRefreshedAt,
     this.useLbs = false,
@@ -1895,7 +1894,6 @@ class LifeOsPreferences {
   final bool showGlanceStrip;
   final bool dynamicIslandForAllAlerts;
   final bool hydrationRemindersEnabled;
-  final bool runAutoPauseEnabled;
   final bool sideStoreReminderEnabled;
   final DateTime? sideStoreRefreshedAt;
   final bool useLbs;
@@ -1914,7 +1912,6 @@ class LifeOsPreferences {
     bool? showGlanceStrip,
     bool? dynamicIslandForAllAlerts,
     bool? hydrationRemindersEnabled,
-    bool? runAutoPauseEnabled,
     bool? sideStoreReminderEnabled,
     DateTime? sideStoreRefreshedAt,
     bool? useLbs,
@@ -1936,7 +1933,6 @@ class LifeOsPreferences {
             dynamicIslandForAllAlerts ?? this.dynamicIslandForAllAlerts,
         hydrationRemindersEnabled:
             hydrationRemindersEnabled ?? this.hydrationRemindersEnabled,
-        runAutoPauseEnabled: runAutoPauseEnabled ?? this.runAutoPauseEnabled,
         sideStoreReminderEnabled:
             sideStoreReminderEnabled ?? this.sideStoreReminderEnabled,
         sideStoreRefreshedAt: sideStoreRefreshedAt ?? this.sideStoreRefreshedAt,
@@ -1958,7 +1954,6 @@ class LifeOsPreferences {
         'showGlanceStrip': showGlanceStrip,
         'dynamicIslandForAllAlerts': dynamicIslandForAllAlerts,
         'hydrationRemindersEnabled': hydrationRemindersEnabled,
-        'runAutoPauseEnabled': runAutoPauseEnabled,
         'sideStoreReminderEnabled': sideStoreReminderEnabled,
         'sideStoreRefreshedAt': sideStoreRefreshedAt?.toIso8601String(),
         'useLbs': useLbs,
@@ -1981,7 +1976,6 @@ class LifeOsPreferences {
             j['dynamicIslandForAllAlerts'] as bool? ?? true,
         hydrationRemindersEnabled:
             j['hydrationRemindersEnabled'] as bool? ?? true,
-        runAutoPauseEnabled: j['runAutoPauseEnabled'] as bool? ?? true,
         sideStoreReminderEnabled:
             j['sideStoreReminderEnabled'] as bool? ?? false,
         sideStoreRefreshedAt: j['sideStoreRefreshedAt'] != null

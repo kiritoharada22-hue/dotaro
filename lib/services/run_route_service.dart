@@ -86,7 +86,7 @@ class RunRouteService {
       ),
       (
         id: 'fast_sw',
-        title: 'Smooth Tempo Loop',
+        title: 'Smooth Pace Loop',
         vibe: 'Fast · Wide Corners',
         bearingDeg: 215.0,
         outAndBack: false,

@@ -264,13 +264,13 @@ class LifeOsController extends ChangeNotifier {
   int get gymRestRemainingSec => _gymRestRemainingSec;
   int get gymRestTotalSec => _gymRestTotalSec;
 
-  // 3. Live GPS Morning Run + Smart Auto-Pause + Smart Route Recommender
+  // 3. Live GPS Morning Run + Continuous Wall-Clock Pace + Smart Route Recommender
   bool _runActive = false;
   bool _runPaused = false;
-  bool _runAutoPaused = false;
   String? _gpsStatusError;
   DateTime? _runStartedAt;
-  DateTime? _lastMovementAt;
+  DateTime? _runPauseStartedAt;
+  int _runPausedAccumulatedMs = 0;
   int _runElapsedSec = 0;
   double _runDistanceMeters = 0;
   double _runElevationGain = 0;
@@ -292,9 +292,18 @@ class LifeOsController extends ChangeNotifier {
 
   bool get runActive => _runActive;
   bool get runPaused => _runPaused;
-  bool get runAutoPaused => _runAutoPaused;
   String? get gpsStatusError => _gpsStatusError;
-  int get runElapsedSec => _runElapsedSec;
+  int get runElapsedSec => _computeRunElapsedSec();
+
+  int _computeRunElapsedSec() {
+    if (!_runActive || _runStartedAt == null) return _runElapsedSec;
+    final ref = _runPaused && _runPauseStartedAt != null
+        ? _runPauseStartedAt!
+        : DateTime.now();
+    final activeMs =
+        ref.difference(_runStartedAt!).inMilliseconds - _runPausedAccumulatedMs;
+    return math.max(0, activeMs ~/ 1000);
+  }
   double get runDistanceMeters => _runDistanceMeters;
   double get runDistanceKm => _runDistanceMeters / 1000.0;
   double get runElevationGain => _runElevationGain;
@@ -309,8 +318,9 @@ class LifeOsController extends ChangeNotifier {
   RunRouteRecommendation? get selectedGuideRoute => _selectedGuideRoute;
 
   double get runCurrentPaceMinPerKm {
-    if (runDistanceKm < 0.03 || _runElapsedSec < 5) return 0;
-    return (_runElapsedSec / 60.0) / runDistanceKm;
+    final sec = runElapsedSec;
+    if (runDistanceKm < 0.03 || sec < 5) return 0;
+    return (sec / 60.0) / runDistanceKm;
   }
 
   // 4. Live Book Reading Session Timer
@@ -588,9 +598,10 @@ class LifeOsController extends ChangeNotifier {
     _gpsSub = null;
     _runActive = false;
     _runPaused = false;
-    _runAutoPaused = false;
     _gpsStatusError = null;
-    _lastMovementAt = null;
+    _runStartedAt = null;
+    _runPauseStartedAt = null;
+    _runPausedAccumulatedMs = 0;
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
@@ -1600,9 +1611,9 @@ class LifeOsController extends ChangeNotifier {
 
     _runActive = true;
     _runPaused = false;
-    _runAutoPaused = false;
     _runStartedAt = DateTime.now();
-    _lastMovementAt = _runStartedAt;
+    _runPauseStartedAt = null;
+    _runPausedAccumulatedMs = 0;
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
@@ -1614,22 +1625,10 @@ class LifeOsController extends ChangeNotifier {
     await _attachRealGpsStream();
     _syncRunDynamicIsland();
 
+    // Wall-clock tick: stays 100% accurate even when screen is locked in pocket!
     _runTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!_runActive || _runPaused) return;
-      if (_prefs.runAutoPauseEnabled &&
-          _runPoints.isNotEmpty &&
-          _lastMovementAt != null) {
-        final idleSec = DateTime.now().difference(_lastMovementAt!).inSeconds;
-        if (idleSec >= 6) {
-          if (!_runAutoPaused) {
-            _runAutoPaused = true;
-            _syncRunDynamicIsland();
-            notifyListeners();
-          }
-          return;
-        }
-      }
-      _runElapsedSec++;
+      _runElapsedSec = _computeRunElapsedSec();
       if (_runElapsedSec % 5 == 0) {
         _syncRunDynamicIsland();
       }
@@ -1667,38 +1666,21 @@ class LifeOsController extends ChangeNotifier {
           .listen(
         (pos) {
           if (!_runActive || _runPaused) return;
+          // Discard noisy low-accuracy cell/indoor spikes (> 35m error) after lock
+          if (_runPoints.isNotEmpty && pos.accuracy > 35.0) return;
           _hasRealGpsFix = true;
+          _runElapsedSec = _computeRunElapsedSec();
           final pt = GpsTrackPoint(
             lat: pos.latitude,
             lng: pos.longitude,
             altitude: pos.altitude,
             timestampMs: DateTime.now().millisecondsSinceEpoch,
           );
-          final movedMeters = _runPoints.isEmpty
-              ? 10.0
-              : RunRouteService.haversineMeters(
-                  _runPoints.last.lat,
-                  _runPoints.last.lng,
-                  pt.lat,
-                  pt.lng,
-                );
-          final isMoving = movedMeters >= 3.5 || pos.speed >= 0.85;
-          if (isMoving) {
-            _lastMovementAt = DateTime.now();
-            if (_runAutoPaused) {
-              _runAutoPaused = false;
-              SoundHaptics.tap();
-              _syncRunDynamicIsland();
-              notifyListeners();
-            }
-            _appendRunPoint(pt);
-          } else if (_runPoints.isEmpty) {
-            _appendRunPoint(pt);
-          }
+          _appendRunPoint(pt);
           liveTickNotifier.value++;
         },
         onError: (_) {
-          // Keep active timer running safely through brief tunnel/GPS drops
+          // Keep continuous Strava clock running safely through brief tunnel/GPS drops
         },
       );
     } catch (_) {
@@ -1716,7 +1698,7 @@ class LifeOsController extends ChangeNotifier {
         pt.lat,
         pt.lng,
       );
-      if (seg >= 1.5 && seg < 600) {
+      if (seg >= 2.0 && seg < 600) {
         _runDistanceMeters += seg;
         final dAlt = pt.altitude - prev.altitude;
         if (dAlt > 0.3 && dAlt < 30) _runElevationGain += dAlt;
@@ -1726,14 +1708,15 @@ class LifeOsController extends ChangeNotifier {
     _mapLat = pt.lat;
     _mapLng = pt.lng;
 
+    final elapsedNow = _computeRunElapsedSec();
     final completedKm = (_runDistanceMeters / 1000.0).floor();
     if (completedKm > _lastSplitBoundaryKm) {
-      final splitSec = math.max(1, _runElapsedSec - _lastSplitElapsedSec);
+      final splitSec = math.max(1, elapsedNow - _lastSplitElapsedSec);
       _runSplits.add(
         RunSplitRecord(kmNumber: completedKm, splitSeconds: splitSec),
       );
       _lastSplitBoundaryKm = completedKm;
-      _lastSplitElapsedSec = _runElapsedSec;
+      _lastSplitElapsedSec = elapsedNow;
       // Crisp 1 km audio/haptic split chime over AirPods music!
       SoundHaptics.celebrate();
     }
@@ -1757,10 +1740,19 @@ class LifeOsController extends ChangeNotifier {
 
   void toggleRunPause() {
     if (!_runActive) return;
-    _runPaused = !_runPaused;
+    final now = DateTime.now();
     if (!_runPaused) {
-      _runAutoPaused = false;
-      _lastMovementAt = DateTime.now();
+      _runPaused = true;
+      _runPauseStartedAt = now;
+      _runElapsedSec = _computeRunElapsedSec();
+    } else {
+      if (_runPauseStartedAt != null) {
+        _runPausedAccumulatedMs +=
+            now.difference(_runPauseStartedAt!).inMilliseconds;
+      }
+      _runPauseStartedAt = null;
+      _runPaused = false;
+      _runElapsedSec = _computeRunElapsedSec();
     }
     _syncRunDynamicIsland();
     notifyListeners();
@@ -1768,6 +1760,7 @@ class LifeOsController extends ChangeNotifier {
 
   Future<RunSessionLog?> finishMorningRun() async {
     if (!_runActive) return null;
+    final finalElapsed = _computeRunElapsedSec();
     _runTickTimer?.cancel();
     await _gpsSub?.cancel();
     _gpsSub = null;
@@ -1777,7 +1770,7 @@ class LifeOsController extends ChangeNotifier {
       title: _selectedGuideRoute?.title ?? 'Morning Run',
       startedAt: _runStartedAt ?? DateTime.now(),
       distanceMeters: _runDistanceMeters,
-      durationSeconds: math.max(10, _runElapsedSec),
+      durationSeconds: math.max(10, finalElapsed),
       elevationGainMeters: _runElevationGain,
       calories: (_runDistanceMeters / 1000.0 * 64).round(),
       points: _decimateTrackPoints(_runPoints),
@@ -1792,8 +1785,9 @@ class LifeOsController extends ChangeNotifier {
 
     _runActive = false;
     _runPaused = false;
-    _runAutoPaused = false;
-    _lastMovementAt = null;
+    _runStartedAt = null;
+    _runPauseStartedAt = null;
+    _runPausedAccumulatedMs = 0;
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
@@ -1805,13 +1799,16 @@ class LifeOsController extends ChangeNotifier {
 
   void _syncRunDynamicIsland() {
     if (!_runActive) return;
+    final elapsed = _computeRunElapsedSec();
+    // Adjust effective start timestamp so iOS timerInterval reflects exact active time!
+    final effectiveStart = DateTime.now().subtract(Duration(seconds: elapsed));
     LiveActivityService.startOrUpdateMorningRun(
       title: _selectedGuideRoute?.title ?? 'Morning Run',
       distanceKm: runDistanceKm,
       paceLabel: RunRouteService.formatPace(runCurrentPaceMinPerKm),
-      startedAt: _runStartedAt ?? DateTime.now(),
-      isPaused: _runPaused || _runAutoPaused,
-      elapsedSeconds: _runElapsedSec,
+      startedAt: effectiveStart,
+      isPaused: _runPaused,
+      elapsedSeconds: elapsed,
     );
   }
 

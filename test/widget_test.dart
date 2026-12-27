@@ -1552,19 +1552,23 @@ void main() {
       expect(swiftAudio, contains('MPMediaItemArtwork'));
       expect(swiftAudio, contains('changePlaybackPositionCommand'));
       expect(swiftAudio, contains('nextTrackCommand'));
+      expect(swiftAudio, contains('notifyOthersOnDeactivation'));
 
       final swiftAppDelegate = File('ios/Runner/AppDelegate.swift').readAsStringSync();
       expect(swiftAppDelegate, contains('app.dotaro/media_export'));
       expect(swiftAppDelegate, contains('encodeFramesToMp4'));
       expect(swiftAppDelegate, contains('AVAssetWriter'));
+      expect(swiftAppDelegate, contains('SIDESTORE'));
 
       final ktAudio = File(
         'android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt',
       ).readAsStringSync();
       expect(ktAudio, contains('MediaSession'));
       expect(ktAudio, contains('MediaStyle'));
+      expect(ktAudio, contains('isPrepared'));
+      expect(ktAudio, contains('AudioFocusRequest'));
 
-      // 5. ZERO Demo/Test buttons left in screens or Dynamic Island Swift UI!
+      // 5. ZERO Demo/Test buttons AND ZERO GPS Auto-Pause left anywhere!
       for (final path in [
         'lib/screens/life_world_screen.dart',
         'lib/screens/settings_screen.dart',
@@ -1578,7 +1582,16 @@ void main() {
         expect(src, isNot(contains('Yes, Sleeping')), reason: '$path still has Yes, Sleeping');
         expect(src, isNot(contains('Clear sample data')), reason: '$path still has Clear sample data');
         expect(src, isNot(contains('Preview Dynamic Island')), reason: '$path still has Preview Dynamic Island');
+        expect(src, isNot(contains('Auto-Pause')), reason: '$path still has Auto-Pause');
+        expect(src, isNot(contains('AUTO-PAUSED')), reason: '$path still has AUTO-PAUSED');
       }
+
+      // 6. Verify even H.264 dimensions (540x676) + YouTube live HLS support
+      final shareSheet = File('lib/widgets/run_share_studio_sheet.dart').readAsStringSync();
+      expect(shareSheet, contains('const outH = 676;'));
+      expect(shareSheet, contains('sharePositionOrigin'));
+      final songResolver = File('lib/services/song_resolver_service.dart').readAsStringSync();
+      expect(songResolver, contains('getHttpLiveStreamUrl'));
     });
   });
 }

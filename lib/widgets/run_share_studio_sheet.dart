@@ -241,11 +241,15 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.iOS;
     final isDarkCard = TempoPalette.of(context).isDark || _mapStyle == 2;
+    final shareOrigin = _shareOriginRect();
+
+    // Pause live 60fps preview loop while rendering frames to keep GPU/UI smooth
+    _animCtrl.stop();
 
     setState(() {
       _exporting = true;
       _statusMsg = useNativeMp4
-          ? 'Rendering 30fps Motion Reel (.mp4)...'
+          ? 'Rendering Motion Reel (.mp4)...'
           : 'Rendering Motion Replay (.gif)...';
     });
 
@@ -254,9 +258,10 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
     final tempFrameFiles = <io.File>[];
 
     try {
+      // Strictly EVEN dimensions required by iOS Hardware H.264 (4:2:0 YUV)!
       const outW = 540;
-      const outH = 675; // 4:5 portrait IG/Strava aspect ratio
-      const canvasSize = Size(540, 675);
+      const outH = 676;
+      const canvasSize = Size(540, 676);
 
       // Capture the clean Esri map backdrop once (scaled cleanly onto 540x675)
       mapBg = await _captureBoundaryImage(_mapCaptureKey, pixelRatio: 2.0);
@@ -334,9 +339,22 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
             gifEncoder.addFrame(converted, duration: (100 / fps).round());
           }
         }
+        // Yield every 4 frames so live progress paints smoothly without UI jank
+        if (mounted && (i % 4 == 0 || i == frameCount - 1)) {
+          final pct = (((i + 1) / frameCount) * 100).round();
+          setState(() {
+            _statusMsg = useNativeMp4
+                ? 'Rendering Motion Reel ($pct%)...'
+                : 'Rendering Motion GIF ($pct%)...';
+          });
+          await Future<void>.delayed(Duration.zero);
+        }
       }
 
       if (useNativeMp4 && tempDir != null && tempFrameFiles.isNotEmpty) {
+        if (mounted) {
+          setState(() => _statusMsg = 'Encoding H.264 MP4...');
+        }
         final outMp4Path = '${tempDir.path}/dotaro_run_motion_$stamp.mp4';
         final encodedPath = await _mediaExportChannel.invokeMethod<String>(
           'encodeFramesToMp4',
@@ -354,6 +372,7 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
               files: [XFile(encodedPath, mimeType: 'video/mp4')],
               text:
                   '${widget.run.distanceKm.toStringAsFixed(2)} km run tracked with Dotaro',
+              sharePositionOrigin: shareOrigin,
             ),
           );
           return;
@@ -386,6 +405,7 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
         } catch (_) {}
       }
       if (mounted) {
+        if (!_animCtrl.isAnimating) _animCtrl.repeat();
         setState(() {
           _exporting = false;
           _statusMsg = null;
@@ -394,11 +414,23 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
     }
   }
 
+  Rect _shareOriginRect() {
+    try {
+      final box = context.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize && box.size.width > 0) {
+        final topLeft = box.localToGlobal(Offset.zero);
+        return topLeft & box.size;
+      }
+    } catch (_) {}
+    return const Rect.fromLTWH(0, 0, 120, 120);
+  }
+
   Future<void> _shareBytes(
     Uint8List bytes, {
     required String fileName,
     required String mime,
   }) async {
+    final origin = _shareOriginRect();
     final text =
         '${widget.run.distanceKm.toStringAsFixed(2)} km · ${RunRouteService.formatPace(widget.run.paceMinPerKm)}/km · tracked with Dotaro';
     if (kIsWeb) {
@@ -406,6 +438,7 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
         ShareParams(
           files: [XFile.fromData(bytes, name: fileName, mimeType: mime)],
           text: text,
+          sharePositionOrigin: origin,
         ),
       );
       return;
@@ -417,6 +450,7 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
       ShareParams(
         files: [XFile(file.path, mimeType: mime)],
         text: text,
+        sharePositionOrigin: origin,
       ),
     );
   }

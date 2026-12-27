@@ -36,6 +36,7 @@ class FocusAudioService extends ChangeNotifier {
         }
       },
       onPositionUpdate: (pos, dur) {
+        if (_activeId == null || !_isPlaying) return;
         _positionSeconds = pos;
         if (dur > 1.0) _durationSeconds = dur;
         notifyListeners();
@@ -83,6 +84,8 @@ class FocusAudioService extends ChangeNotifier {
   ];
 
   bool get isSupported => impl.isNativeStreamSupported;
+
+  int _playGeneration = 0;
 
   String? _activeId;
   String? get activeId => _activeId;
@@ -159,6 +162,7 @@ class FocusAudioService extends ChangeNotifier {
   /// Screen artwork & controls, falling back cleanly to inline WebView inside
   /// Dotaro if stream extraction is blocked (e.g. Web CORS).
   Future<void> playSavedLink(FocusMediaLink link) async {
+    final gen = ++_playGeneration;
     _activeSourceLinkId = link.id;
     _activeId = link.id;
     _activeTitle = link.title;
@@ -174,7 +178,7 @@ class FocusAudioService extends ChangeNotifier {
     notifyListeners();
 
     final resolved = await SongResolverService.resolveLink(link);
-    if (_activeSourceLinkId != link.id) return;
+    if (gen != _playGeneration || _activeSourceLinkId != link.id) return;
 
     _isResolvingLink = false;
     if (resolved.useInlineWebView || resolved.tracks.isEmpty) {
@@ -189,11 +193,12 @@ class FocusAudioService extends ChangeNotifier {
 
     _queue = List<ResolvedSongTrack>.from(resolved.tracks);
     _queueIndex = 0;
-    await _playQueueIndex(0);
+    await _playQueueIndex(0, expectedGen: gen);
   }
 
-  Future<void> _playQueueIndex(int index) async {
+  Future<void> _playQueueIndex(int index, {int? expectedGen}) async {
     if (_queue.isEmpty || index < 0 || index >= _queue.length) return;
+    final gen = expectedGen ?? ++_playGeneration;
     _queueIndex = index;
     var track = _queue[index];
 
@@ -210,13 +215,13 @@ class FocusAudioService extends ChangeNotifier {
 
     if (track.streamUrl == null || track.streamUrl!.isEmpty) {
       track = await SongResolverService.resolveTrackStream(track);
-      if (_queueIndex != index || _activeId != track.id) return;
+      if (gen != _playGeneration || _queueIndex != index) return;
       _queue[index] = track;
     }
 
     if (track.streamUrl == null || track.streamUrl!.isEmpty) {
       if (_queue.length > 1 && index + 1 < _queue.length) {
-        await _playQueueIndex(index + 1);
+        await _playQueueIndex(index + 1, expectedGen: gen);
         return;
       }
       _isBuffering = false;
@@ -233,6 +238,7 @@ class FocusAudioService extends ChangeNotifier {
       durationSeconds: track.durationSeconds,
       url: track.streamUrl!,
       preserveQueue: true,
+      expectedGen: gen,
     );
   }
 
@@ -290,7 +296,9 @@ class FocusAudioService extends ChangeNotifier {
     double durationSeconds = 0.0,
     required String url,
     bool preserveQueue = false,
+    int? expectedGen,
   }) async {
+    final gen = expectedGen ?? ++_playGeneration;
     if (!preserveQueue) {
       _queue = const [];
       _queueIndex = 0;
@@ -315,7 +323,7 @@ class FocusAudioService extends ChangeNotifier {
       hasQueue: _queue.length > 1,
       volume: _volume,
       onStateChanged: (state) {
-        if (_activeId != id) return;
+        if (gen != _playGeneration || _activeId != id) return;
         if (state == 'playing') {
           _isBuffering = false;
           _isPlaying = true;
@@ -347,7 +355,7 @@ class FocusAudioService extends ChangeNotifier {
       },
     );
 
-    if (!ok && _activeId == id) {
+    if (!ok && gen == _playGeneration && _activeId == id) {
       _isBuffering = false;
       _isPlaying = false;
       if (_activeSourceLinkId != null) {
@@ -366,6 +374,7 @@ class FocusAudioService extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _playGeneration++;
     _activeId = null;
     _activeSourceLinkId = null;
     _activeTitle = '';

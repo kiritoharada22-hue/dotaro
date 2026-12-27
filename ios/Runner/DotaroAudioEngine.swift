@@ -353,7 +353,8 @@ final class DotaroAudioEngine {
     }
 
     let expectedUrl = raw
-    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+    let request = URLRequest(url: url, timeoutInterval: 8.0)
+    let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
       guard let self = self,
             self.currentArtworkUrl == expectedUrl,
             let bytes = data,
@@ -432,8 +433,9 @@ final class DotaroAudioEngine {
       case .paused:
         if observed.currentItem?.status == .failed {
           self.onStreamStateChanged?("error")
-        } else {
+        } else if self.streamPlayer === observed {
           self.updateNowPlaying(rate: 0.0)
+          self.onStreamStateChanged?("paused")
         }
       @unknown default:
         break
@@ -519,9 +521,12 @@ final class DotaroAudioEngine {
     streamPlayer?.pause()
     streamPlayer = nil
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-    // If offline ambient is still running, return audio session to gentle mixWithOthers mode
+    // If offline ambient is still running, return audio session to gentle mixWithOthers mode;
+    // otherwise politely release audio focus so other apps (Spotify/Podcasts) can resume cleanly!
     if activeAmbientMode != nil {
       configureAudioSession(primaryMusic: false)
+    } else {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
   }
 }

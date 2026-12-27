@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -177,7 +179,9 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                               ? (audio.isResolvingLink
                                   ? 'Loading audio stream...'
                                   : 'Buffering...')
-                              : '$displayArtist · Lock Screen ready',
+                              : (useInline
+                                  ? '$displayArtist · Playing in Dotaro'
+                                  : '$displayArtist · Lock Screen ready'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context)
@@ -334,7 +338,7 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                   ],
                 ),
 
-                // Compact Playlist Queue Preview (when pasting a YT/Spotify playlist!)
+                // Compact Playlist Queue Preview (rolling 5-track window centered on active track!)
                 if (queue.length > 1) ...[
                   const SizedBox(height: 10),
                   Text(
@@ -345,51 +349,59 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                         ),
                   ),
                   const SizedBox(height: 6),
-                  ...List.generate(queue.length.clamp(0, 5), (idx) {
-                    final item = queue[idx];
-                    final active = idx == audio.queueIndex;
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        SoundHaptics.tap();
-                        audio.playQueueTrackAt(idx);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 5,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              active ? LucideIcons.volume2 : LucideIcons.music,
-                              size: 13,
-                              color: active ? accent : p.textMuted,
+                  ...() {
+                    final maxStart = math.max(0, queue.length - 5);
+                    final startIdx = (audio.queueIndex - 1).clamp(0, maxStart);
+                    final endIdx = math.min(queue.length, startIdx + 5);
+                    return [
+                      for (var idx = startIdx; idx < endIdx; idx++)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            SoundHaptics.tap();
+                            audio.playQueueTrackAt(idx);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 5,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '${item.title} · ${item.artist}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: active
-                                          ? p.textPrimary
-                                          : p.textSecondary,
-                                      fontWeight: active
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                    ),
-                              ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  idx == audio.queueIndex
+                                      ? LucideIcons.volume2
+                                      : LucideIcons.music,
+                                  size: 13,
+                                  color: idx == audio.queueIndex
+                                      ? accent
+                                      : p.textMuted,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${queue[idx].title} · ${queue[idx].artist}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: idx == audio.queueIndex
+                                              ? p.textPrimary
+                                              : p.textSecondary,
+                                          fontWeight: idx == audio.queueIndex
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                        ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    );
-                  }),
+                    ];
+                  }(),
                 ],
               ],
             ],

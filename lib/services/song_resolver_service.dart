@@ -160,7 +160,11 @@ class SongResolverService {
           final video = await yt.videos
               .get(videoId)
               .timeout(const Duration(seconds: 10));
-          final stream = await _extractBestAudioUrl(yt, video.id.value);
+          final stream = await _extractBestAudioUrl(
+            yt,
+            video.id.value,
+            isLive: video.isLive,
+          );
           if (stream != null) {
             final tracks = <ResolvedSongTrack>[
               ResolvedSongTrack(
@@ -276,16 +280,30 @@ class SongResolverService {
 
   static Future<String?> _extractBestAudioUrl(
     YoutubeExplode yt,
-    String videoId,
-  ) async {
+    String videoId, {
+    bool isLive = false,
+  }) async {
     try {
+      // Support 24/7 YouTube Live Streams (e.g. Lofi Girl) via native HLS .m3u8!
+      if (isLive) {
+        final hlsUrl = await yt.videos.streamsClient
+            .getHttpLiveStreamUrl(VideoId(videoId))
+            .timeout(const Duration(seconds: 10));
+        if (hlsUrl.isNotEmpty) return hlsUrl;
+      }
       final manifest = await yt.videos.streamsClient
           .getManifest(videoId)
           .timeout(const Duration(seconds: 10));
       final audioOnly = manifest.audioOnly.toList();
       if (audioOnly.isEmpty) {
         final muxed = manifest.muxed.toList();
-        if (muxed.isEmpty) return null;
+        if (muxed.isEmpty) {
+          // Fallback to HLS live stream if manifest had no VOD streams
+          final hlsUrl = await yt.videos.streamsClient
+              .getHttpLiveStreamUrl(VideoId(videoId))
+              .timeout(const Duration(seconds: 8));
+          return hlsUrl.isNotEmpty ? hlsUrl : null;
+        }
         muxed.sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
         return muxed.first.url.toString();
       }
@@ -327,8 +345,25 @@ class SongResolverService {
     FocusMediaLink link,
   ) async {
     final tracks = <ResolvedSongTrack>[];
-    final uri = Uri.tryParse(link.url.trim());
-    if (uri == null) return tracks;
+    final initialUri = Uri.tryParse(link.url.trim());
+    if (initialUri == null) return tracks;
+    var uri = initialUri;
+
+    // Resolve mobile Spotify short links (`spotify.link` / `spoti.fi`) via HTTP redirect
+    final hostLower = uri.host.toLowerCase();
+    if (hostLower.contains('spotify.link') || hostLower.contains('spoti.fi')) {
+      try {
+        final req = http.Request('GET', uri)..followRedirects = true;
+        final streamed =
+            await req.send().timeout(const Duration(seconds: 8));
+        final resolvedUri = streamed.request?.url;
+        await streamed.stream.drain<void>();
+        if (resolvedUri != null &&
+            resolvedUri.host.toLowerCase().contains('spotify.com')) {
+          uri = resolvedUri;
+        }
+      } catch (_) {}
+    }
 
     // 1. Try Spotify's public embed page (`__NEXT_DATA__` contains full trackList!)
     try {
