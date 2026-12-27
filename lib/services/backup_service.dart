@@ -13,6 +13,7 @@ class BackupPayload {
     required this.templates,
     required this.focusSessions,
     this.settings,
+    this.lifeOs,
   });
 
   final int schemaVersion;
@@ -22,6 +23,7 @@ class BackupPayload {
   final List<TemplateModel> templates;
   final List<FocusSessionModel> focusSessions;
   final AppSettings? settings;
+  final Map<String, dynamic>? lifeOs;
 
   Map<String, dynamic> toJson() => {
         'app': 'dotaro',
@@ -32,6 +34,7 @@ class BackupPayload {
         'templates': templates.map((e) => e.toJson()).toList(),
         'focusSessions': focusSessions.map((e) => e.toJson()).toList(),
         if (settings != null) 'settings': settings!.toSafeBackupJson(),
+        if (lifeOs != null) 'lifeOs': lifeOs,
       };
 
   static BackupPayload fromJsonString(String raw) {
@@ -59,6 +62,9 @@ class BackupPayload {
             Map<String, dynamic>.from(map['settings'] as Map),
           )
         : null;
+    final lifeOs = map['lifeOs'] is Map
+        ? Map<String, dynamic>.from(map['lifeOs'] as Map)
+        : null;
     return BackupPayload(
       schemaVersion: version,
       exportedAt: DateTime.tryParse(map['exportedAt'] as String? ?? '') ??
@@ -68,6 +74,7 @@ class BackupPayload {
       templates: templates,
       focusSessions: focusSessions,
       settings: settings,
+      lifeOs: lifeOs,
     );
   }
 }
@@ -81,15 +88,17 @@ class BackupService {
     required List<TemplateModel> templates,
     required List<FocusSessionModel> focusSessions,
     required AppSettings settings,
+    Map<String, dynamic>? lifeOs,
   }) {
     final payload = BackupPayload(
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: DateTime.now(),
       items: items,
       completions: completions,
       templates: templates,
       focusSessions: focusSessions,
       settings: settings,
+      lifeOs: lifeOs,
     );
     return const JsonEncoder.withIndent('  ').convert(payload.toJson());
   }

@@ -26,6 +26,94 @@ import WidgetKit
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  /// Automatically elevates EVERY delivered Dotaro notification (Schedules,
+  /// Deadlines, Bill Due Alerts, Birthdays, Hydration, Bedtime) straight into
+  /// the iPhone Dynamic Island & Lock Screen Live Activity!
+  @available(iOS 10.0, *)
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let content = notification.request.content
+    presentNotificationOnDynamicIsland(title: content.title, body: content.body)
+    if #available(iOS 14.0, *) {
+      completionHandler([.banner, .list, .sound, .badge])
+    } else {
+      completionHandler([.alert, .sound, .badge])
+    }
+  }
+
+  private func presentNotificationOnDynamicIsland(title: String, body: String) {
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *) {
+      guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+      let lower = title.lowercased()
+      let badge: String
+      let accent: String
+      let kind: String
+      if lower.contains("bill") || lower.contains("subscription") {
+        badge = "BILL DUE"
+        accent = "terracotta"
+        kind = "bill"
+      } else if lower.contains("birthday") {
+        badge = "BIRTHDAY"
+        accent = "amber"
+        kind = "alert"
+      } else if lower.contains("hydration") || lower.contains("water") {
+        badge = "HYDRATION"
+        accent = "teal"
+        kind = "alert"
+      } else if lower.contains("sleep") || lower.contains("bedtime") {
+        badge = "SLEEP WATCH"
+        accent = "indigo"
+        kind = "alert"
+      } else if lower.contains("due") || lower.contains("deadline") {
+        badge = "DEADLINE"
+        accent = "terracotta"
+        kind = "alert"
+      } else {
+        badge = "DOTARO ALERT"
+        accent = "indigo"
+        kind = "alert"
+      }
+
+      let now = Date()
+      let end = now.addingTimeInterval(900)
+      let state = DotaroActivityAttributes.ContentState(
+        title: title.isEmpty ? (body.isEmpty ? "Dotaro Reminder" : body) : title,
+        badge: badge,
+        accent: accent,
+        kind: kind,
+        startEpochMs: now.timeIntervalSince1970 * 1000.0,
+        endEpochMs: end.timeIntervalSince1970 * 1000.0,
+        isPaused: false,
+        pausedRemainingSeconds: 900
+      )
+      let activityContent = ActivityContent(state: state, staleDate: end)
+
+      Task {
+        if let existing = Activity<DotaroActivityAttributes>.activities.first {
+          // Only elevate if not interrupting an active GPS run or Focus session
+          let activeKind = existing.content.state.kind
+          if activeKind == "alert" || activeKind == "bill" || activeKind == "pinned" {
+            await existing.update(activityContent)
+          }
+        } else {
+          do {
+            let attrs = DotaroActivityAttributes(activityId: kind)
+            _ = try Activity<DotaroActivityAttributes>.request(
+              attributes: attrs,
+              content: activityContent,
+              pushType: nil
+            )
+          } catch {}
+        }
+      }
+    }
+    #endif
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
@@ -128,10 +216,21 @@ import WidgetKit
     if call.method == "drainPendingNativeActions" {
       var payload: [String: Any] = [
         "toggledRoutineIds": DotaroSharedStore.drainPendingToggledRoutines(),
-        "siriInboxTitles": DotaroSharedStore.drainPendingSiriInbox()
+        "siriInboxTitles": DotaroSharedStore.drainPendingSiriInbox(),
+        "waterTaps": DotaroSharedStore.drainPendingWaterTaps(),
+        "proteinTaps": DotaroSharedStore.drainPendingProteinTaps()
       ]
       if let mins = DotaroSharedStore.consumePendingStartFocus() {
         payload["startFocusMinutes"] = mins
+      }
+      if let moodKey = DotaroSharedStore.drainPendingMoodKey() {
+        payload["loggedMoodKey"] = moodKey
+      }
+      if DotaroSharedStore.consumePendingStartMorningRun() {
+        payload["startMorningRun"] = true
+      }
+      if let sleepAction = DotaroSharedStore.drainSleepCheckAction() {
+        payload["sleepCheckAction"] = sleepAction
       }
       result(payload)
       return

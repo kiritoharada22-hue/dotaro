@@ -286,6 +286,7 @@ class WidgetSyncService {
     required List<TempoItemModel> items,
     required List<CompletionRecord> completions,
     required AppSettings settings,
+    Map<String, dynamic> lifeOsExtras = const {},
   }) async {
     final snapshot = buildSnapshot(
       items: items,
@@ -315,6 +316,7 @@ class WidgetSyncService {
           'todayRows': snapshot.todayRows.map((e) => e.toJson()).toList(),
           'checklistRows':
               snapshot.checklistRows.map((e) => e.toJson()).toList(),
+          ...lifeOsExtras,
         });
         await _iosWidgetChannel.invokeMethod<bool>('saveSnapshot', {
           'json': payload,
@@ -362,6 +364,36 @@ class WidgetSyncService {
         jsonEncode(snapshot.checklistRows.map((e) => e.toJson()).toList()),
       );
       await HomeWidget.saveWidgetData('tempo_theme', snapshot.themePreset);
+      if (lifeOsExtras.isNotEmpty) {
+        await HomeWidget.saveWidgetData(
+          'tempo_life_os_json',
+          jsonEncode(lifeOsExtras),
+        );
+        await HomeWidget.saveWidgetData(
+          'tempo_water_ml',
+          lifeOsExtras['waterMl'] ?? 0,
+        );
+        await HomeWidget.saveWidgetData(
+          'tempo_water_goal',
+          lifeOsExtras['waterGoalMl'] ?? 2200,
+        );
+        await HomeWidget.saveWidgetData(
+          'tempo_protein_g',
+          lifeOsExtras['proteinG'] ?? 0,
+        );
+        await HomeWidget.saveWidgetData(
+          'tempo_protein_goal',
+          lifeOsExtras['proteinGoalG'] ?? 130,
+        );
+        await HomeWidget.saveWidgetData(
+          'tempo_clay_drops',
+          lifeOsExtras['clayDrops'] ?? 0,
+        );
+        await HomeWidget.saveWidgetData(
+          'tempo_today_mood',
+          lifeOsExtras['todayMood'] ?? 'Calm',
+        );
+      }
 
       await HomeWidget.updateWidget(
         androidName: 'TempoTodayWidgetProvider',

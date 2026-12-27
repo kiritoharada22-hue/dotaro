@@ -14,9 +14,14 @@ import '../widgets/clay_motion.dart';
 /// Capture undated thoughts in 2 seconds, then calmly triage ONE card at a time
 /// into Today, Tomorrow, a specific date/time, or Archive.
 class InboxTriageScreen extends StatefulWidget {
-  const InboxTriageScreen({super.key, required this.controller});
+  const InboxTriageScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInShell = false,
+  });
 
   final TempoController controller;
+  final bool embeddedInShell;
 
   static Future<void> open(
     BuildContext originCtx, {
@@ -97,44 +102,74 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
         final now = DateTime.now();
         final today = RepeatEngine.dateOnly(now);
 
-        return Scaffold(
-          body: AmbientMeshBackground(
-            child: SafeArea(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        final listBody = ListView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            widget.embeddedInShell ? 6 : 12,
+            20,
+            widget.embeddedInShell ? 136 : 32,
+          ),
+          children: [
+            if (!widget.embeddedInShell) ...[
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      ClayIconButton(
-                        icon: LucideIcons.arrowLeft,
-                        tooltip: 'Back',
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Brain Dump Inbox',
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                      ),
-                      ClayCard(
-                        borderRadius: 16,
-                        elevation: 0.5,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        child: Text(
-                          '${inbox.length} waiting',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(color: p.accent),
-                        ),
-                      ),
-                    ],
+                  ClayIconButton(
+                    icon: LucideIcons.arrowLeft,
+                    tooltip: 'Back',
+                    onPressed: () => Navigator.pop(context),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Brain Dump Inbox',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                  ),
+                  ClayCard(
+                    borderRadius: 16,
+                    elevation: 0.5,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      '${inbox.length} waiting',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: p.accent),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ] else ...[
+              Row(
+                children: [
+                  Text(
+                    'Brain Dump & Triage',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Spacer(),
+                  ClayCard(
+                    borderRadius: 16,
+                    elevation: 0.4,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: Text(
+                      '${inbox.length} waiting',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: p.accent),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
 
                   // 2-Second Frictionless Brain Dump Capture
                   ClayCard(
@@ -388,8 +423,12 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
                         ),
                   ],
                 ],
-              ),
-            ),
+              );
+
+        if (widget.embeddedInShell) return listBody;
+        return Scaffold(
+          body: AmbientMeshBackground(
+            child: SafeArea(child: listBody),
           ),
         );
       },

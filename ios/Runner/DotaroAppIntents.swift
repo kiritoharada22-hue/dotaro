@@ -2,6 +2,9 @@ import Foundation
 
 #if canImport(AppIntents)
 import AppIntents
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 @available(iOS 16.0, *)
 struct AddDotToInboxIntent: AppIntent {
@@ -46,6 +49,34 @@ struct ShowNextDotIntent: AppIntent {
   }
 }
 
+@available(iOS 16.0, *)
+struct LogWaterSiriIntent: AppIntent {
+  static var title: LocalizedStringResource = "Log Water in Dotaro"
+  static var description = IntentDescription("Adds 250ml of water to your Dotaro hydration carafe.")
+  static var openAppWhenRun: Bool = false
+
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    DotaroSharedStore.enqueueWaterTap()
+    #if canImport(WidgetKit)
+    WidgetCenter.shared.reloadAllTimelines()
+    #endif
+    let snap = DotaroSharedStore.loadSnapshot()
+    return .result(dialog: "Logged 250ml water in Dotaro. Today: \(snap.safeWaterMl) of \(snap.safeWaterGoalMl) ml.")
+  }
+}
+
+@available(iOS 16.0, *)
+struct StartMorningRunSiriIntent: AppIntent {
+  static var title: LocalizedStringResource = "Start Morning Run in Dotaro"
+  static var description = IntentDescription("Opens Dotaro Fitness Studio and starts GPS Morning Run tracking.")
+  static var openAppWhenRun: Bool = true
+
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    DotaroSharedStore.setPendingStartMorningRun()
+    return .result(dialog: "Opening Dotaro to start your GPS Morning Run.")
+  }
+}
+
 @available(iOS 17.0, *)
 struct DotaroAppShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
@@ -75,6 +106,24 @@ struct DotaroAppShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "What's Next",
       systemImageName: "sun.max.fill"
+    )
+    AppShortcut(
+      intent: LogWaterSiriIntent(),
+      phrases: [
+        "Log water in \(.applicationName)",
+        "Add water to \(.applicationName)"
+      ],
+      shortTitle: "Log Water",
+      systemImageName: "drop.fill"
+    )
+    AppShortcut(
+      intent: StartMorningRunSiriIntent(),
+      phrases: [
+        "Start morning run in \(.applicationName)",
+        "Start run with \(.applicationName)"
+      ],
+      shortTitle: "Morning Run",
+      systemImageName: "figure.run"
     )
   }
 }

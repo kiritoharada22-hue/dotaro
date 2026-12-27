@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/app_database.dart';
+import '../domain/life_os_models.dart';
 import '../domain/models.dart';
 import '../domain/quick_add_parser.dart';
 import '../domain/repeat_engine.dart';
@@ -21,6 +22,7 @@ import '../services/notification_service.dart';
 import '../services/sound_haptics.dart';
 import '../services/v3_device_services.dart';
 import '../services/widget_sync_service.dart';
+import 'life_os_controller.dart';
 
 class TempoController extends ChangeNotifier {
   TempoController({
@@ -47,6 +49,7 @@ class TempoController extends ChangeNotifier {
   final VoiceCaptureService voiceService = VoiceCaptureService();
   final LocationProximityService locationService = LocationProximityService();
   final TimetablePhotoService timetablePhotoService = TimetablePhotoService();
+  final LifeOsController lifeOs = LifeOsController();
 
   /// Dedicated listenable for Theme/Settings so MaterialApp only rebuilds on
   /// theme/settings changes instead of every checkbox tick.
@@ -598,6 +601,7 @@ class TempoController extends ChangeNotifier {
       setCustomFocusMinutes(startFocusMins);
       toggleFocusStartPause();
     }
+    await lifeOs.applyNativeWidgetActions(actions);
   }
 
   /// Called on app resume so any backgrounded wall-clock focus timer catches up,
@@ -620,7 +624,71 @@ class TempoController extends ChangeNotifier {
     }
     await _drainBackgroundNotificationActions();
     await _reconcileNativeIosActions();
+    await lifeOs.reconcileIdleSessionOnResume();
     notifyListeners();
+  }
+
+  /// Called when phone locks or app backgrounds so Auto-Sleep Watch can arm
+  /// the Dynamic Island "Are you sleeping?" check-in, OR mirror the very next
+  /// upcoming reminder (Schedule, Deadline, Bill, Birthday, Hydration) live
+  /// onto the iPhone Dynamic Island!
+  Future<void> onAppPaused() async {
+    await lifeOs.onAppPaused();
+    await _mirrorNextReminderToDynamicIslandIfIdle();
+  }
+
+  Future<void> _mirrorNextReminderToDynamicIslandIfIdle() async {
+    if (!lifeOs.prefs.dynamicIslandForAllAlerts) return;
+    // Never overwrite a higher-priority active Live Activity!
+    if (focusRunning ||
+        lifeOs.runActive ||
+        lifeOs.hasActiveGymRest ||
+        lifeOs.activeRitual != null ||
+        lifeOs.activeIdleSession != null) {
+      return;
+    }
+    final now = DateTime.now();
+    final horizon = now.add(const Duration(hours: 24));
+    final nextAlert = notifications.lastPlanned
+        .where((r) => r.fireAt.isAfter(now) && r.fireAt.isBefore(horizon))
+        .firstOrNull;
+    if (nextAlert == null) return;
+
+    final (badge, accent, kind) = switch (nextAlert.kind) {
+      'bill' => ('BILL DUE', 'terracotta', 'bill'),
+      'birthday' => ('BIRTHDAY', 'amber', 'alert'),
+      'hydration' => ('HYDRATION', 'teal', 'alert'),
+      'sleep' => ('BEDTIME', 'indigo', 'alert'),
+      'study' => ('STUDY REVIEW', 'indigo', 'alert'),
+      'countdown' => ('D-DAY', 'terracotta', 'alert'),
+      _ => (
+          nextAlert.urgent ? 'UP NEXT · URGENT' : 'NEXT REMINDER',
+          nextAlert.urgent ? 'terracotta' : 'indigo',
+          'alert',
+        ),
+    };
+    await LiveActivityService.startOrUpdateAlert(
+      badge: badge,
+      title: nextAlert.title,
+      fireAt: nextAlert.fireAt,
+      accent: accent,
+      kind: kind,
+    );
+  }
+
+  /// Sends a live preview notification banner directly to Dynamic Island!
+  Future<bool> previewDynamicIslandAlert() async {
+    final now = DateTime.now();
+    final nextAlert = notifications.lastPlanned
+        .where((r) => r.fireAt.isAfter(now))
+        .firstOrNull;
+    return LiveActivityService.startOrUpdateAlert(
+      badge: nextAlert?.kind == 'bill' ? 'BILL DUE' : 'DOTARO ALERT',
+      title: nextAlert?.title ?? 'All notifications route to Dynamic Island',
+      fireAt: nextAlert?.fireAt ?? now.add(const Duration(minutes: 15)),
+      accent: 'terracotta',
+      kind: nextAlert?.kind == 'bill' ? 'bill' : 'alert',
+    );
   }
 
   // ---- Debounced & Serialized Output Sync (eliminates 23x sync storms!) ----
@@ -633,7 +701,7 @@ class TempoController extends ChangeNotifier {
   StreamSubscription<List<TemplateModel>>? _tplSub;
   StreamSubscription<List<FocusSessionModel>>? _focusSub;
 
-  Future<void> initialize({bool seedIfEmpty = true}) async {
+  Future<void> initialize({bool seedIfEmpty = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final rawSettings = prefs.getString(_settingsKey);
     if (rawSettings != null) {
@@ -647,6 +715,9 @@ class TempoController extends ChangeNotifier {
     _focusTotalSeconds = settings.pomodoroWorkMinutes * 60;
     _focusPausedRemaining = _focusTotalSeconds;
     _focusPresetIndex = settings.pomodoroWorkMinutes >= 45 ? 1 : 0;
+
+    lifeOs.onDataMutated = _scheduleSyncOutputs;
+    await lifeOs.initialize();
 
     // Register action handler BEFORE initializing notifications so cold-start callbacks never drop!
     notifications.onActionReceived = _handleNotificationAction;
@@ -699,6 +770,7 @@ class TempoController extends ChangeNotifier {
   @override
   void dispose() {
     AmbientSoundService.stop();
+    lifeOs.dispose();
     _syncDebounce?.cancel();
     _focusTicker?.cancel();
     _itemsSub?.cancel();
@@ -736,11 +808,13 @@ class TempoController extends ChangeNotifier {
           items: _items,
           completions: _completions,
           settings: settings,
+          lifeOsExtras: lifeOs.buildWidgetExtras(),
         );
         final reminders = await notifications.syncReminders(
           items: _items,
           settings: settings,
           completions: _completions,
+          extraReminders: lifeOs.buildLifeOsReminders(now: DateTime.now()),
         );
         await db.replaceReminders(reminders);
       } while (_syncQueued);
@@ -760,6 +834,26 @@ class TempoController extends ChangeNotifier {
 
   Future<void> _handleNotificationAction(String itemId, String action) async {
     if (itemId == 'summary') return;
+    // Deep-link Life OS notifications straight to their exact World & Subtab!
+    if (itemId.contains(':')) {
+      final parts = itemId.split(':');
+      final world = DotaroWorld.fromKey(parts.first);
+      final rawSub = parts.length > 1 ? parts[1] : '';
+      final sub = switch (rawSub) {
+        'money' => 'Money',
+        'circle' => 'Circle',
+        'rest' => 'Rest',
+        'fuel' => 'Fuel',
+        'study' => 'Study',
+        'goals' => 'Goals',
+        _ => null,
+      };
+      if (rawSub == 'fuel' && action == NotificationService.actionDone) {
+        await lifeOs.logDrink(name: 'Quick Water', ml: 250);
+      }
+      lifeOs.navigateTo(world, subtab: sub);
+      return;
+    }
     // Deduplicate cold-start launch + response double callbacks within 3 seconds
     final dedupKey = '$itemId::$action';
     final now = DateTime.now();
@@ -798,6 +892,7 @@ class TempoController extends ChangeNotifier {
 
   Future<void> clearSampleDataAndStartFresh() async {
     await db.clearAllData();
+    await lifeOs.clearAllUserData();
     await updateSettings(settings.copyWith(showSampleBanner: false));
   }
 
@@ -953,6 +1048,110 @@ class TempoController extends ChangeNotifier {
       await db.upsertItemsBatch(fresh);
     }
     return fresh.length;
+  }
+
+  /// Smart Auto-Fit Replanner: detects unfinished past/missed one-off schedules
+  /// today and slides them sequentially into open future gaps starting from now
+  /// (avoiding overlaps with fixed blocks!). Returns original items for 1-tap Undo.
+  Future<List<TempoItemModel>> autoFitTodaySchedules({DateTime? now}) async {
+    final clock = now ?? DateTime.now();
+    final today = RepeatEngine.dateOnly(clock);
+    final roundedNow = DateTime(
+      clock.year,
+      clock.month,
+      clock.day,
+      clock.hour,
+      ((clock.minute + 14) ~/ 15) * 15,
+    );
+
+    final toReflow = <TempoItemModel>[];
+    final fixedSlots = <(DateTime, DateTime)>[];
+
+    for (final item in _items) {
+      if (item.isDeleted ||
+          item.type != ItemType.schedule ||
+          item.status != ItemStatus.active ||
+          item.startAt == null ||
+          item.isAllDay) {
+        continue;
+      }
+      if (RepeatEngine.dateOnly(item.startAt!) != today) continue;
+      final end = item.endAt ?? item.startAt!.add(const Duration(minutes: 45));
+      if (!item.repeatRule.isRepeating && end.isBefore(clock)) {
+        toReflow.add(item);
+      } else if (end.isAfter(roundedNow)) {
+        fixedSlots.add((item.startAt!, end));
+      }
+    }
+    if (toReflow.isEmpty) return const [];
+
+    fixedSlots.sort((a, b) => a.$1.compareTo(b.$1));
+    final originals = List<TempoItemModel>.from(toReflow);
+    final updated = <TempoItemModel>[];
+    var cursor = roundedNow;
+
+    for (final item in toReflow) {
+      final durMins = item.endAt != null
+          ? item.endAt!.difference(item.startAt!).inMinutes.clamp(15, 240)
+          : 45;
+      // Find earliest free slot without colliding with fixedSlots
+      var placed = false;
+      for (var tries = 0; tries < 40 && !placed; tries++) {
+        final candEnd = cursor.add(Duration(minutes: durMins));
+        final clash = fixedSlots
+            .where((s) => cursor.isBefore(s.$2) && candEnd.isAfter(s.$1))
+            .firstOrNull;
+        if (clash == null) {
+          final nextItem = item.copyWith(
+            startAt: cursor,
+            endAt: candEnd,
+            updatedAt: clock,
+          );
+          updated.add(nextItem);
+          fixedSlots.add((cursor, candEnd));
+          fixedSlots.sort((a, b) => a.$1.compareTo(b.$1));
+          cursor = candEnd.add(const Duration(minutes: 10));
+          placed = true;
+        } else {
+          cursor = clash.$2.add(const Duration(minutes: 10));
+        }
+      }
+    }
+
+    if (updated.isNotEmpty) {
+      await db.upsertItemsBatch(updated);
+      notifyListeners();
+    }
+    return originals;
+  }
+
+  /// Applies a 1-tap Day Blueprint cleanly onto [targetDay].
+  Future<int> applyDayBlueprint(DayBlueprint blueprint, {DateTime? day}) async {
+    final d = RepeatEngine.dateOnly(day ?? DateTime.now());
+    final now = DateTime.now();
+    final batch = <TempoItemModel>[];
+    for (final b in blueprint.blocks) {
+      final start = DateTime(d.year, d.month, d.day, b.startHour, b.startMinute);
+      final end = start.add(Duration(minutes: b.durationMinutes));
+      batch.add(
+        TempoItemModel(
+          id: _uuid.v4(),
+          type: ItemType.schedule,
+          title: b.title,
+          notes: 'From ${blueprint.name} blueprint',
+          startAt: start,
+          endAt: end,
+          tag: b.tagKey,
+          priority: ItemPriority.medium,
+          updatedAt: now,
+        ),
+      );
+    }
+    if (batch.isNotEmpty) {
+      await db.upsertItemsBatch(batch);
+      notifyListeners();
+    }
+    return batch.length;
   }
 
   /// 1-tap Running Late spillover: shifts remaining unstarted one-off schedules
@@ -1467,6 +1666,7 @@ class TempoController extends ChangeNotifier {
       templates: allTemplates,
       focusSessions: allSessions,
       settings: settings,
+      lifeOs: lifeOs.exportToJsonMap(),
     );
   }
 
@@ -1482,6 +1682,9 @@ class TempoController extends ChangeNotifier {
     await db.upsertCompletionsBatch(payload.completions);
     await db.upsertTemplatesBatch(payload.templates);
     await db.insertFocusSessionsBatch(payload.focusSessions);
+    if (payload.lifeOs != null) {
+      await lifeOs.importFromJsonMap(payload.lifeOs!);
+    }
     if (payload.settings != null) {
       // Preserve local API credentials while applying restored visual/reminder preferences
       final restored = payload.settings!;

@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../domain/life_os_models.dart';
 import '../services/backup_service.dart';
 import '../services/sound_haptics.dart';
 import '../state/tempo_controller.dart';
@@ -401,9 +402,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (confirmed == true) {
       await widget.controller.clearAll();
+      await widget.controller.lifeOs.clearAllUserData();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Cleared all local data.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _setCeramicPin() async {
+    final pinCtrl = TextEditingController();
+    final saved = await showDialog<String>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Set 4-Digit Ceramic PIN'),
+        content: TextField(
+          controller: pinCtrl,
+          autofocus: true,
+          maxLength: 4,
+          obscureText: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: '4 digits',
+            hintText: '1234',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final clean = pinCtrl.text.trim();
+              if (clean.length == 4 && int.tryParse(clean) != null) {
+                Navigator.pop(ctx, clean);
+              }
+            },
+            child: const Text('Save PIN'),
+          ),
+        ],
+      ),
+    );
+    if (saved != null) {
+      final los = widget.controller.lifeOs;
+      await los.updatePrefs(los.prefs.copyWith(pinCode: saved));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('4-digit Ceramic PIN saved.')),
         );
       }
     }
@@ -567,6 +615,199 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
+        // 1B. Dotaro v3.0 Life OS, Living Sky, Privacy Lock & Customize Your OS
+        ListenableBuilder(
+          listenable: ctrl.lifeOs,
+          builder: (context, _) {
+            final los = ctrl.lifeOs;
+            final lp = los.prefs;
+            final hasPin = (lp.pinCode?.length ?? 0) == 4;
+            const customizableTabs = <(DotaroWorld, String, String)>[
+              (DotaroWorld.plan, 'Matrix', 'Plan · Eisenhower Matrix'),
+              (DotaroWorld.plan, 'Goals', 'Plan · Life Wheel & Goals'),
+              (DotaroWorld.focus, 'Rituals', 'Focus · Chained Rituals'),
+              (DotaroWorld.focus, 'Study', 'Focus · Study Flashcards'),
+              (DotaroWorld.focus, 'Desk', 'Focus · StandBy Desk Clock'),
+              (DotaroWorld.life, 'Fitness', 'Life · Gym & Morning Run'),
+              (DotaroWorld.life, 'Fuel', 'Life · Hydration, Caffeine & Protein'),
+              (DotaroWorld.life, 'Rest', 'Life · Sleep & AM/PM Care'),
+              (DotaroWorld.mind, 'Calm', 'Mind · Breathwork & Worry Dissolver'),
+              (DotaroWorld.mind, 'Kiln', 'Mind · Kiln Ceramics & Rewards'),
+              (DotaroWorld.vault, 'Money', 'Vault · Money & Savings Jars'),
+              (DotaroWorld.vault, 'Shelf', 'Vault · Books & Media Shelf'),
+              (DotaroWorld.vault, 'Circle', 'Vault · Circle & Birthdays'),
+              (DotaroWorld.vault, 'Tools', 'Vault · Ceramic Toolbox'),
+            ];
+
+            return ClayCard(
+              borderRadius: 26,
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SettingsSectionTitle(
+                    icon: LucideIcons.sparkles,
+                    color: p.routine,
+                    title: 'Dotaro v3.0 Life OS',
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Living Sky Ambient Glow'),
+                    subtitle: const Text(
+                      'Subtly shifts canvas warmth through dawn, noon, dusk & night',
+                    ),
+                    value: lp.livingSkyEnabled,
+                    onChanged: (v) => los.updatePrefs(
+                      lp.copyWith(livingSkyEnabled: v),
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Today Live Glance Strip'),
+                    subtitle: const Text(
+                      '1-tap water, D-Day, Clay & spend micro-tiles on Today',
+                    ),
+                    value: lp.showGlanceStrip,
+                    onChanged: (v) => los.updatePrefs(
+                      lp.copyWith(showGlanceStrip: v),
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Dynamic Island for All Alerts'),
+                    subtitle: const Text(
+                      'Mirrors bills, schedules, deadlines, birthdays & sleep checks onto Dynamic Island',
+                    ),
+                    value: lp.dynamicIslandForAllAlerts,
+                    onChanged: (v) => los.updatePrefs(
+                      lp.copyWith(dynamicIslandForAllAlerts: v),
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Life OS & Hydration Reminders'),
+                    subtitle: const Text(
+                      'Bill due alerts (3d/1d/due), birthdays, bedtime wind-down & goal-aware water nudges',
+                    ),
+                    value: lp.hydrationRemindersEnabled,
+                    onChanged: (v) => los.updatePrefs(
+                      lp.copyWith(hydrationRemindersEnabled: v),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ClayChip(
+                      label: 'Preview Dynamic Island Alert',
+                      icon: LucideIcons.bellRing,
+                      selected: false,
+                      color: p.deadline,
+                      onTap: () async {
+                        final sent = await ctrl.previewDynamicIslandAlert();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                sent
+                                    ? 'Sent live alert to iPhone Dynamic Island!'
+                                    : 'Dynamic Island alerts activate on iOS 16.2+ iPhone.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Use Pounds (lb) in Gym Studio'),
+                    subtitle: Text(
+                      lp.useLbs
+                          ? 'Showing lb for lifts & body weight'
+                          : 'Showing kg for lifts & body weight',
+                    ),
+                    value: lp.useLbs,
+                    onChanged: (v) => los.updatePrefs(lp.copyWith(useLbs: v)),
+                  ),
+                  const Divider(height: 20),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(LucideIcons.lock, color: p.schedule),
+                    title: const Text('4-Digit Ceramic PIN Lock'),
+                    subtitle: Text(
+                      hasPin
+                          ? 'PIN active · protect Journal & Money spaces'
+                          : 'Optional offline PIN for private tabs',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasPin)
+                          TextButton(
+                            onPressed: () => los.updatePrefs(
+                              lp.copyWith(
+                                clearPinCode: true,
+                                lockJournal: false,
+                                lockMoney: false,
+                              ),
+                            ),
+                            child: const Text('Clear'),
+                          ),
+                        TextButton(
+                          onPressed: _setCeramicPin,
+                          child: Text(hasPin ? 'Change' : 'Set PIN'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (hasPin) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Lock Mood Journal'),
+                      value: lp.lockJournal,
+                      onChanged: (v) =>
+                          los.updatePrefs(lp.copyWith(lockJournal: v)),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Lock Money Spaces'),
+                      value: lp.lockMoney,
+                      onChanged: (v) =>
+                          los.updatePrefs(lp.copyWith(lockMoney: v)),
+                    ),
+                  ],
+                  const Divider(height: 20),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(
+                      'Customize Your OS (Show / Hide Modules)',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    subtitle: Text(
+                      '${lp.hiddenSubtabs.length} hidden · hide any space you don\'t use',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    children: customizableTabs
+                        .map(
+                          (spec) => SwitchListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(spec.$3),
+                            value: los.isSubtabVisible(spec.$1, spec.$2),
+                            onChanged: (_) =>
+                                los.toggleSubtabHidden(spec.$1, spec.$2),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+
         // 2. Home Widgets & Holiday Mode (with Date Range Picker!)
         ClayCard(
           borderRadius: 26,
@@ -584,9 +825,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 builder: (tileCtx) => ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(LucideIcons.smartphone, color: p.schedule),
-                  title: const Text('Widget Studio (3 Live Widgets)'),
+                  title: const Text('Widget Studio (8 Live Widgets)'),
                   subtitle: const Text(
-                    'Today Overview, Live Countdown & Interactive Checklist',
+                    'Today, Countdown, Checklist, Fuel, Fitness, Mind, Vault + Dynamic Island',
                   ),
                   trailing: const Icon(LucideIcons.chevronRight, size: 18),
                   onTap: () {
@@ -874,30 +1115,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 6),
-              Row(
-                children: [
-                  TextButton.icon(
-                    onPressed: () async {
-                      await ctrl.loadStarterShowcaseData(markAsSample: true);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Loaded showcase sample data.'),
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(LucideIcons.sparkles, size: 16),
-                    label: const Text('Load Demo Data'),
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: p.danger),
-                    onPressed: _confirmClearAll,
-                    icon: const Icon(LucideIcons.trash2, size: 16),
-                    label: const Text('Clear All'),
-                  ),
-                ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: p.danger),
+                  onPressed: _confirmClearAll,
+                  icon: const Icon(LucideIcons.trash2, size: 16),
+                  label: const Text('Clear All Data & Start Fresh'),
+                ),
               ),
             ],
           ),

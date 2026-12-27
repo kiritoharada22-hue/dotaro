@@ -20,9 +20,14 @@ import 'widget_studio_screen.dart';
 /// Tools Strip so search, lenses, and a seamless `PorcelainGroupedList` take
 /// center stage immediately above the fold!
 class AllItemsScreen extends StatefulWidget {
-  const AllItemsScreen({super.key, required this.controller});
+  const AllItemsScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInShell = false,
+  });
 
   final TempoController controller;
+  final bool embeddedInShell;
 
   @override
   State<AllItemsScreen> createState() => _AllItemsScreenState();
@@ -153,25 +158,32 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
     });
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 132),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        widget.embeddedInShell ? 4 : 12,
+        20,
+        136,
+      ),
       children: [
-        // Editorial Header
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Text(
-                'Library',
-                style: Theme.of(context).textTheme.displayLarge,
+        if (!widget.embeddedInShell) ...[
+          // Editorial Header
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  'Library',
+                  style: Theme.of(context).textTheme.displayLarge,
+                ),
               ),
-            ),
-            Text(
-              '$activeCount active',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
+              Text(
+                '$activeCount active',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
 
         // Sleek Horizontal Studio Instrument Dock (replaces 4 chunky boxes!)
         SingleChildScrollView(

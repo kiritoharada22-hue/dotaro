@@ -8,15 +8,41 @@ import '../services/sound_haptics.dart';
 import '../theme/tempo_theme.dart';
 
 /// Luminous Satin-Porcelain / Velvet-Obsidian studio backdrop echoing the
-/// delicate iridescent pearl studio wash behind the Dotaro 3-bead icon.
+/// delicate iridescent pearl studio wash behind the Dotaro 3-bead icon,
+/// with optional Living Sky time-of-day color shift (Dawn · Noon · Sunset · Night).
 class AmbientMeshBackground extends StatelessWidget {
-  const AmbientMeshBackground({super.key, required this.child});
+  const AmbientMeshBackground({
+    super.key,
+    required this.child,
+    this.livingSky = true,
+  });
 
   final Widget child;
+  final bool livingSky;
+
+  (Color, Color) _skyTint(TempoPalette p) {
+    if (!livingSky) return (p.schedule, p.deadline);
+    final hr = DateTime.now().hour;
+    if (hr >= 5 && hr < 10) {
+      // Soft apricot & warm buttercream sunrise
+      return (const Color(0xFFF3B07A), const Color(0xFFE6C265));
+    }
+    if (hr >= 10 && hr < 16) {
+      // Crisp satin lavender & soft sky noon
+      return (p.schedule, const Color(0xFF56B8D6));
+    }
+    if (hr >= 16 && hr < 20) {
+      // Golden terracotta & rose sunset
+      return (p.deadline, const Color(0xFFE6A756));
+    }
+    // Serene deep indigo & plum twilight
+    return (const Color(0xFF5D57D6), const Color(0xFF8C5FD6));
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
+    final (topLeftTint, topRightTint) = _skyTint(p);
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -35,7 +61,7 @@ class AmbientMeshBackground extends StatelessWidget {
                   center: const Alignment(-0.85, -0.92),
                   radius: 1.15,
                   colors: [
-                    p.schedule.withValues(alpha: p.isDark ? 0.11 : 0.085),
+                    topLeftTint.withValues(alpha: p.isDark ? 0.12 : 0.095),
                     Colors.transparent,
                   ],
                 ),
@@ -49,7 +75,7 @@ class AmbientMeshBackground extends StatelessWidget {
                   center: const Alignment(0.95, -0.55),
                   radius: 1.05,
                   colors: [
-                    p.deadline.withValues(alpha: p.isDark ? 0.08 : 0.065),
+                    topRightTint.withValues(alpha: p.isDark ? 0.09 : 0.072),
                     Colors.transparent,
                   ],
                 ),

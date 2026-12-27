@@ -29,10 +29,12 @@ class FocusScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.linkedItem,
+    this.embeddedInShell = false,
   });
 
   final TempoController controller;
   final TempoItemModel? linkedItem;
+  final bool embeddedInShell;
 
   @override
   State<FocusScreen> createState() => _FocusScreenState();
@@ -248,49 +250,73 @@ class _FocusScreenState extends State<FocusScreen> {
             .where((i) => !i.isDeleted && i.status == ItemStatus.active)
             .toList();
 
-        return Scaffold(
-          body: AmbientMeshBackground(
-            child: SafeArea(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 36),
+        final listBody = ListView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            widget.embeddedInShell ? 6 : 10,
+            20,
+            widget.embeddedInShell ? 136 : 36,
+          ),
+          children: [
+            if (!widget.embeddedInShell) ...[
+              // 1. Minimal Instrument Top Bar
+              Row(
                 children: [
-                  // 1. Minimal Instrument Top Bar
-                  Row(
-                    children: [
-                      ClayIconButton(
-                        icon: LucideIcons.arrowLeft,
-                        tooltip: 'Back',
-                        size: 40,
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Focus',
-                              style: Theme.of(context).textTheme.headlineMedium,
-                            ),
-                            Text(
-                              '$totalMinutes min · ${ctrl.firedVesselsCount} ${ctrl.firedVesselsCount == 1 ? 'vessel' : 'vessels'}',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Tooltip(
-                        message:
-                            'Kiln glaze ${(glazeProgress * 100).round()}% fired',
-                        child: CeramicKilnVessel(
-                          progress: glazeProgress,
-                          glazeColor: accent,
-                          size: 38,
-                        ),
-                      ),
-                    ],
+                  ClayIconButton(
+                    icon: LucideIcons.arrowLeft,
+                    tooltip: 'Back',
+                    size: 40,
+                    onPressed: () => Navigator.pop(context),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Focus',
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        Text(
+                          '$totalMinutes min · ${ctrl.firedVesselsCount} ${ctrl.firedVesselsCount == 1 ? 'vessel' : 'vessels'}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Tooltip(
+                    message:
+                        'Kiln glaze ${(glazeProgress * 100).round()}% fired',
+                    child: CeramicKilnVessel(
+                      progress: glazeProgress,
+                      glazeColor: accent,
+                      size: 38,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ] else ...[
+              Row(
+                children: [
+                  Text(
+                    '$totalMinutes min focused · ${ctrl.firedVesselsCount} ${ctrl.firedVesselsCount == 1 ? 'vessel' : 'vessels'}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const Spacer(),
+                  Tooltip(
+                    message:
+                        'Kiln glaze ${(glazeProgress * 100).round()}% fired',
+                    child: CeramicKilnVessel(
+                      progress: glazeProgress,
+                      glazeColor: accent,
+                      size: 34,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
 
                   // 2. Clean Hardware Mode Selector (`25m · 50m · Flow · Break`)
                   ClayMorphSegmentBar(
@@ -704,8 +730,12 @@ class _FocusScreenState extends State<FocusScreen> {
                         : const SizedBox.shrink(),
                   ),
                 ],
-              ),
-            ),
+              );
+
+        if (widget.embeddedInShell) return listBody;
+        return Scaffold(
+          body: AmbientMeshBackground(
+            child: SafeArea(child: listBody),
           ),
         );
       },

@@ -14,8 +14,10 @@ import 'package:tempo/services/backup_service.dart';
 import 'package:tempo/services/ics_service.dart';
 import 'package:tempo/services/media_link_parser.dart';
 import 'package:tempo/services/notification_service.dart';
+import 'package:tempo/services/run_route_service.dart';
 import 'package:tempo/services/v3_device_services.dart';
 import 'package:tempo/services/widget_sync_service.dart';
+import 'package:tempo/state/life_os_controller.dart';
 import 'package:tempo/state/tempo_controller.dart';
 import 'package:tempo/theme/tempo_theme.dart';
 
@@ -252,7 +254,7 @@ void main() {
       );
 
       final decoded = BackupPayload.fromJsonString(jsonStr);
-      expect(decoded.schemaVersion, 2);
+      expect(decoded.schemaVersion, 3);
       expect(decoded.items.first.title, 'Release Tempo');
       expect(decoded.settings?.themePreset, 'lavenderDream');
     });
@@ -1124,6 +1126,235 @@ void main() {
             .readAsStringSync(),
         contains('ToggleRoutineIntent'),
       );
+    });
+  });
+
+  group('Dotaro v3.0 Calm Life OS — Zero Demo Data, Routes, Gym, Fuel & Native v3', () {
+    test('clean install has ZERO fake user demo logs (only blank templates)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(ctrl.items, isEmpty);
+      expect(ctrl.lifeOs.goals, isEmpty);
+      expect(ctrl.lifeOs.expenses, isEmpty);
+      expect(ctrl.lifeOs.gymHistory, isEmpty);
+      expect(ctrl.lifeOs.runHistory, isEmpty);
+      expect(ctrl.lifeOs.journalEntries, isEmpty);
+      expect(ctrl.lifeOs.notes, isEmpty);
+      expect(ctrl.lifeOs.clayDrops, 0);
+      // Reusable blank templates remain available
+      expect(ctrl.lifeOs.blueprints.length, greaterThanOrEqualTo(4));
+      expect(ctrl.lifeOs.gymSplits.length, greaterThanOrEqualTo(3));
+      expect(ctrl.lifeOs.rituals.length, greaterThanOrEqualTo(2));
+    });
+
+    test('RunRouteService computes accurate Haversine distance & offline 5km loop routes', () async {
+      final dist = RunRouteService.haversineMeters(
+        35.6762,
+        139.6503,
+        35.6852,
+        139.6503,
+      );
+      expect(dist, closeTo(1000, 25));
+      expect(RunRouteService.formatPace(5.5), '5:30');
+      expect(RunRouteService.formatDuration(185), '03:05');
+
+      final demoPts = RunRouteService.buildDemoTrack(
+        startLat: 35.6762,
+        startLng: 139.6503,
+        targetKm: 5.0,
+      );
+      expect(demoPts.length, greaterThan(20));
+      final totalKm = RunRouteService.totalPathMeters(demoPts) / 1000.0;
+      expect(totalKm, inInclusiveRange(3.5, 6.5));
+    });
+
+    test('LifeOsController tracks Gym PRs, Caffeine 5h half-life, Flashcards & v3 Backup', () async {
+      SharedPreferences.setMockInitialValues({});
+      final los = LifeOsController();
+      addTearDown(los.dispose);
+      await los.initialize();
+
+      // 1. Gym PR & Clay Drops
+      los.startGymWorkout(los.gymSplits.first);
+      los.updateActiveGymSet(0, 0, weightKg: 40, reps: 10, done: true);
+      final session = await los.finishGymWorkout();
+      expect(session, isNotNull);
+      expect(session!.prCount, greaterThanOrEqualTo(1));
+      expect(los.clayDrops, greaterThan(0));
+
+      // 2. Hydration + Caffeine 5-hour half-life math
+      await los.logDrink(name: 'Espresso', ml: 60, hydrationFactor: 0.7, caffeineMg: 100);
+      final now = DateTime.now();
+      expect(los.activeCaffeineMg(now), closeTo(100, 2));
+      expect(los.activeCaffeineMg(now.add(const Duration(hours: 5))), closeTo(50, 2));
+
+      // 3. Leitner Spaced-Repetition Flashcard
+      await los.addFlashcard(deck: 'Japanese', front: '水', back: 'Water');
+      final card = los.flashcards.first;
+      expect(card.box, 1);
+      await los.reviewFlashcard(card.id, remembered: true);
+      expect(los.flashcards.first.box, 2);
+
+      // 4. Expense tracker & Bill Deadlines (mark paid logs expense & rolls recurring month!)
+      await los.logExpense(title: 'Matcha', amount: 6.5, category: 'Coffee');
+      final bill = await los.addBillDeadline(
+        title: 'Fiber Wi-Fi',
+        amount: 45.0,
+        dueDate: DateTime(2026, 12, 30),
+        category: 'Internet',
+        recurringMonthly: true,
+      );
+      expect(bill, isNotNull);
+      expect(los.unpaidBillsSorted.length, 1);
+      expect(los.upcomingUnpaidBillsTotal, closeTo(45.0, 0.01));
+
+      await los.markBillPaid(bill!.id);
+      expect(los.expenses.length, 2); // Matcha + auto-logged Bill · Fiber Wi-Fi!
+      expect(los.monthSpendByCategory['Internet'], closeTo(45.0, 0.01));
+      // Recurring monthly bill rolled to Jan 30, 2027 cleanly!
+      expect(los.bills.first.dueDate.month, 1);
+      expect(los.bills.first.dueDate.year, 2027);
+      expect(los.bills.first.paid, isFalse);
+
+      // 5. Auto-Sleep Dynamic Island check-in: silence auto-confirms & logs full wake duration!
+      final bedtime = DateTime(2026, 12, 27, 23, 0);
+      await los.onAppPaused(bedtime);
+      expect(los.activeIdleSession, isNotNull);
+      expect(los.activeIdleSession!.confirmed, isFalse);
+
+      // If user taps "I'm Awake", sleep check cancels cleanly with 0 logged!
+      await los.cancelActiveIdleSession();
+      expect(los.activeIdleSession, isNull);
+      expect(los.sleepLogs, isEmpty);
+
+      // Next bedtime: phone locks at 23:00, NO response, user wakes up at 06:45 (7.75h)!
+      await los.onAppPaused(bedtime);
+      await los.reconcileIdleSessionOnResume(DateTime(2026, 12, 28, 6, 45));
+      expect(los.activeIdleSession, isNull);
+      expect(los.sleepLogs.length, 1);
+      expect(los.sleepLogs.first.autoDetected, isTrue);
+      expect(los.sleepLogs.first.hours, closeTo(7.75, 0.05));
+
+      // 6. Custom Auto-Confirm Tracker ("Power Nap")
+      await los.addCustomIdleTracker(
+        name: 'Power Nap',
+        promptQuestion: 'Are you still napping?',
+        confirmGraceMinutes: 5,
+      );
+      expect(los.customTrackers.length, 1);
+      await los.startCustomTrackerCheckIn(los.customTrackers.first);
+      await los.confirmActiveIdleSession();
+      await los.finishActiveIdleSession(
+        endedAt: los.activeIdleSession!.startedAt.add(const Duration(minutes: 25)),
+      );
+      expect(los.customTrackers.first.sessions.length, 1);
+      expect(los.customTrackers.first.totalMinutesLogged, 25);
+
+      // 6b. Life OS Notification Planner generates Bill, Birthday, Sleep & Hydration reminders
+      await los.addCirclePerson(name: 'Maya', month: 1, day: 2, giftIdeas: 'Ceramic mug');
+      final plannerNow = DateTime(2026, 12, 27, 8, 0);
+      final lifeReminders = los.buildLifeOsReminders(now: plannerNow);
+      expect(lifeReminders.any((r) => r.kind == 'bill'), isTrue);
+      expect(lifeReminders.any((r) => r.kind == 'birthday'), isTrue);
+      expect(lifeReminders.any((r) => r.kind == 'sleep'), isTrue);
+      expect(lifeReminders.any((r) => r.kind == 'hydration'), isTrue);
+
+      final merged = NotificationService.planUpcomingReminders(
+        items: const [],
+        settings: const AppSettings(
+          morningSummaryEnabled: false,
+          eveningSummaryEnabled: false,
+        ),
+        extraReminders: lifeReminders,
+        now: plannerNow,
+      );
+      expect(merged.length, lessThanOrEqualTo(NotificationService.maxPendingSlots));
+      expect(merged.any((r) => r.kind == 'bill'), isTrue);
+
+      // 7. Backup JSON v3 round-trip preserves lifeOs state including bills, expenses & trackers
+      final jsonStr = BackupService.encodeBackup(
+        items: const [],
+        completions: const [],
+        templates: const [],
+        focusSessions: const [],
+        settings: const AppSettings(),
+        lifeOs: los.exportToJsonMap(),
+      );
+      final decoded = BackupPayload.fromJsonString(jsonStr);
+      expect(decoded.schemaVersion, 3);
+      expect(decoded.lifeOs, isNotNull);
+      expect((decoded.lifeOs!['gymHistory'] as List).length, 1);
+      expect((decoded.lifeOs!['bills'] as List).length, 1);
+      expect((decoded.lifeOs!['expenses'] as List).length, 2);
+    });
+
+    test('All 19 Kyoto-Porcelain 3D sculptures & native v3.0 iOS/Android assets are bundled cleanly', () {
+      const expectedSculptures = [
+        'app_icon.png',
+        'holiday_island.png',
+        'keepsake_vessel.png',
+        'empty_today.png',
+        'plan_goals.png',
+        'focus_study.png',
+        'life_gym.png',
+        'life_run.png',
+        'life_fuel.png',
+        'mind_journal.png',
+        'vault_jar.png',
+        'kiln_matcha.png',
+        'kiln_incense.png',
+        'kiln_chime.png',
+        'kiln_teapot.png',
+        'kiln_lantern.png',
+        'life_sleep.png',
+        'mind_calm.png',
+        'vault_shelf.png',
+        'review_trophy.png',
+      ];
+      for (final name in expectedSculptures) {
+        final f = File('assets/clay/$name');
+        expect(f.existsSync(), isTrue, reason: 'Missing sculpture $name');
+        expect(f.lengthSync(), greaterThan(5000), reason: 'Empty sculpture $name');
+      }
+
+      // iOS v3.0 checks: background location + 8 widgets + 5-mode Dynamic Island + new Siri intents
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<string>location</string>'));
+      expect(plist, contains('NSLocationAlwaysAndWhenInUseUsageDescription'));
+
+      final widgetsSwift = File('ios/DotaroLiveActivity/DotaroHomeAndLockWidgets.swift').readAsStringSync();
+      expect(widgetsSwift, contains('DotaroFuelWidget'));
+      expect(widgetsSwift, contains('DotaroFitnessWidget'));
+      expect(widgetsSwift, contains('DotaroMindWidget'));
+      expect(widgetsSwift, contains('DotaroVaultWidget'));
+      expect(widgetsSwift, contains('LogWaterWidgetIntent'));
+      expect(widgetsSwift, contains('LogMoodWidgetIntent'));
+      expect(widgetsSwift, contains('CancelSleepCheckIntent'));
+      expect(widgetsSwift, contains('ConfirmSleepCheckIntent'));
+      expect(widgetsSwift, contains('DismissIslandAlertIntent'));
+
+      final appDelegateSwift = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+      expect(appDelegateSwift, contains('willPresent notification'));
+      expect(appDelegateSwift, contains('presentNotificationOnDynamicIsland'));
+
+      final bundleSwift = File('ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift').readAsStringSync();
+      expect(bundleSwift, contains('gym_rest'));
+      expect(bundleSwift, contains('figure.run'));
+      expect(bundleSwift, contains('sleep_check'));
+      expect(bundleSwift, contains('moon.zzz.fill'));
+      expect(bundleSwift, contains('bell.badge.fill'));
+      expect(bundleSwift, contains('DotaroFuelWidget()'));
+      expect(bundleSwift, contains('DotaroVaultWidget()'));
+
+      final siriSwift = File('ios/Runner/DotaroAppIntents.swift').readAsStringSync();
+      expect(siriSwift, contains('LogWaterSiriIntent'));
+      expect(siriSwift, contains('StartMorningRunSiriIntent'));
     });
   });
 }

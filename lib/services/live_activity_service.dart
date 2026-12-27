@@ -128,6 +128,150 @@ class LiveActivityService {
     }
   }
 
+  static Future<bool> startOrUpdateGymRest({
+    required String exerciseName,
+    required DateTime startedAt,
+    required DateTime endsAt,
+    required int remainingSeconds,
+  }) async {
+    if (!_isIosDevice) return false;
+    try {
+      return await _channel.invokeMethod<bool>('startOrUpdate', {
+            'title': exerciseName,
+            'badge': 'GYM REST',
+            'accent': 'sage',
+            'kind': 'gym_rest',
+            'startEpochMs': startedAt.millisecondsSinceEpoch.toDouble(),
+            'endEpochMs': endsAt.millisecondsSinceEpoch.toDouble(),
+            'isPaused': false,
+            'pausedRemainingSeconds': remainingSeconds,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> startOrUpdateMorningRun({
+    required String title,
+    required double distanceKm,
+    required String paceLabel,
+    required DateTime startedAt,
+    required bool isPaused,
+    required int elapsedSeconds,
+  }) async {
+    if (!_isIosDevice) return false;
+    try {
+      return await _channel.invokeMethod<bool>('startOrUpdate', {
+            'title': '$title · ${distanceKm.toStringAsFixed(2)} km · $paceLabel/km',
+            'badge': isPaused ? 'RUN PAUSED' : 'GPS RUN',
+            'accent': 'terracotta',
+            'kind': 'run',
+            'startEpochMs': startedAt.millisecondsSinceEpoch.toDouble(),
+            'endEpochMs': startedAt
+                .add(const Duration(hours: 4))
+                .millisecondsSinceEpoch
+                .toDouble(),
+            'isPaused': isPaused,
+            'pausedRemainingSeconds': elapsedSeconds,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Dynamic Island interactive check-in ("Are you sleeping?" / custom prompt):
+  /// shows a countdown to auto-confirm + native iOS 17+ "I'm Awake" (cancel)
+  /// & "Yes" (confirm) buttons right inside Dynamic Island & Lock Screen!
+  static Future<bool> startOrUpdateSleepCheck({
+    required String trackerName,
+    required String promptQuestion,
+    required DateTime startedAt,
+    required DateTime autoConfirmAt,
+  }) async {
+    if (!_isIosDevice) return false;
+    try {
+      return await _channel.invokeMethod<bool>('startOrUpdate', {
+            'title': promptQuestion,
+            'badge': trackerName == 'Sleep'
+                ? 'SLEEP CHECK'
+                : '${trackerName.toUpperCase()} CHECK',
+            'accent': 'indigo',
+            'kind': 'sleep_check',
+            'startEpochMs': startedAt.millisecondsSinceEpoch.toDouble(),
+            'endEpochMs': autoConfirmAt.millisecondsSinceEpoch.toDouble(),
+            'isPaused': false,
+            'pausedRemainingSeconds': autoConfirmAt
+                .difference(DateTime.now())
+                .inSeconds
+                .clamp(0, 3600),
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Active Sleep or Custom Idle Session on Dynamic Island (counts UP cleanly).
+  static Future<bool> startOrUpdateSleepActive({
+    required String trackerName,
+    required DateTime startedAt,
+  }) async {
+    if (!_isIosDevice) return false;
+    try {
+      return await _channel.invokeMethod<bool>('startOrUpdate', {
+            'title': trackerName == 'Sleep'
+                ? 'Counting sleep · wake anytime'
+                : 'Tracking $trackerName',
+            'badge': trackerName == 'Sleep'
+                ? 'SLEEPING'
+                : trackerName.toUpperCase(),
+            'accent': 'indigo',
+            'kind': 'sleep_active',
+            'startEpochMs': startedAt.millisecondsSinceEpoch.toDouble(),
+            'endEpochMs': startedAt
+                .add(const Duration(hours: 14))
+                .millisecondsSinceEpoch
+                .toDouble(),
+            'isPaused': false,
+            'pausedRemainingSeconds': 0,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Elevates ANY Dotaro reminder notification (Bill Deadline, Birthday,
+  /// Hydration, Schedule, Study, Subscription) straight onto Dynamic Island!
+  static Future<bool> startOrUpdateAlert({
+    required String badge,
+    required String title,
+    required DateTime fireAt,
+    String accent = 'terracotta',
+    String kind = 'alert',
+  }) async {
+    if (!_isIosDevice) return false;
+    final now = DateTime.now();
+    final end = fireAt.isAfter(now) ? fireAt : now.add(const Duration(minutes: 15));
+    try {
+      return await _channel.invokeMethod<bool>('startOrUpdate', {
+            'title': title,
+            'badge': badge,
+            'accent': accent,
+            'kind': kind,
+            'startEpochMs': now.millisecondsSinceEpoch.toDouble(),
+            'endEpochMs': end.millisecondsSinceEpoch.toDouble(),
+            'isPaused': false,
+            'pausedRemainingSeconds': end.difference(now).inSeconds.clamp(0, 86400),
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> endAll() async {
     if (!_isIosDevice) return;
     try {

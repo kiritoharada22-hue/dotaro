@@ -32,9 +32,14 @@ import 'routines_hub_screen.dart';
 /// 3. Seamless Grouped Satin-Porcelain Lists (`PorcelainGroupedList`) separated
 ///    by 0.7px inset hairlines — zero stacked-boxes clutter!
 class TodayScreen extends StatefulWidget {
-  const TodayScreen({super.key, required this.controller});
+  const TodayScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInShell = false,
+  });
 
   final TempoController controller;
+  final bool embeddedInShell;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -403,107 +408,154 @@ class _TodayScreenState extends State<TodayScreen> {
         : '${schedHours.toStringAsFixed(1)}h';
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 136),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        widget.embeddedInShell ? 4 : 12,
+        20,
+        136,
+      ),
       children: [
-        // -------------------------------------------------------------------
-        // 1. CRISP SWISS-JAPANESE EDITORIAL HEADER (Zero Stacked Banners!)
-        // -------------------------------------------------------------------
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    DateFormat('EEEE · d MMM').format(_now),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: p.textMuted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _greeting(),
-                    style: Theme.of(context).textTheme.displayLarge,
-                  ),
-                ],
-              ),
-            ),
-            // Minimalist top-right studio action orbs
-            Builder(
-              builder: (inboxCtx) => Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  ClayIconButton(
-                    icon: LucideIcons.inbox,
-                    tooltip: 'Brain Dump Inbox ($inboxCount)',
-                    size: 40,
-                    onPressed: () => InboxTriageScreen.open(
-                      inboxCtx,
-                      controller: ctrl,
+        if (!widget.embeddedInShell) ...[
+          // -------------------------------------------------------------------
+          // 1. CRISP SWISS-JAPANESE EDITORIAL HEADER (Zero Stacked Banners!)
+          // -------------------------------------------------------------------
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      DateFormat('EEEE · d MMM').format(_now),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: p.textMuted,
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
-                  ),
-                  if (inboxCount > 0)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        width: 16,
-                        height: 16,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: p.deadline,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '$inboxCount',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
+                    const SizedBox(height: 2),
+                    Text(
+                      _greeting(),
+                      style: Theme.of(context).textTheme.displayLarge,
+                    ),
+                  ],
+                ),
+              ),
+              // Minimalist top-right studio action orbs
+              Builder(
+                builder: (inboxCtx) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ClayIconButton(
+                      icon: LucideIcons.inbox,
+                      tooltip: 'Brain Dump Inbox ($inboxCount)',
+                      size: 40,
+                      onPressed: () => InboxTriageScreen.open(
+                        inboxCtx,
+                        controller: ctrl,
+                      ),
+                    ),
+                    if (inboxCount > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          width: 16,
+                          height: 16,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: p.deadline,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '$inboxCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Builder(
-              builder: (ritualCtx) => ClayIconButton(
-                icon: !hasMorningPlanToday
-                    ? LucideIcons.sunrise
-                    : (hasShutdownToday
-                        ? LucideIcons.check
-                        : LucideIcons.moon),
-                tooltip: !hasMorningPlanToday
-                    ? 'Morning Plan'
-                    : 'Evening Shutdown',
-                size: 40,
-                iconColor: !hasMorningPlanToday
-                    ? p.sunshine
-                    : (hasShutdownToday ? p.routine : p.accent),
-                onPressed: () {
-                  if (!hasMorningPlanToday) {
-                    MorningPlanScreen.open(ritualCtx, controller: ctrl);
-                  } else {
-                    EveningShutdownScreen.open(ritualCtx, controller: ctrl);
-                  }
-                },
+              const SizedBox(width: 8),
+              Builder(
+                builder: (ritualCtx) => ClayIconButton(
+                  icon: !hasMorningPlanToday
+                      ? LucideIcons.sunrise
+                      : (hasShutdownToday
+                          ? LucideIcons.check
+                          : LucideIcons.moon),
+                  tooltip: !hasMorningPlanToday
+                      ? 'Morning Plan'
+                      : 'Evening Shutdown',
+                  size: 40,
+                  iconColor: !hasMorningPlanToday
+                      ? p.sunshine
+                      : (hasShutdownToday ? p.routine : p.accent),
+                  onPressed: () {
+                    if (!hasMorningPlanToday) {
+                      MorningPlanScreen.open(ritualCtx, controller: ctrl);
+                    } else {
+                      EveningShutdownScreen.open(ritualCtx, controller: ctrl);
+                    }
+                  },
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            // Live tactile progress ring pill
-            _ProgressRingBadge(
-              done: snapshot.doneCount,
-              total: snapshot.totalCount,
-              color: allDone ? p.routine : p.schedule,
-            ),
-          ],
-        ),
-
-        const SizedBox(height: 20),
+              const SizedBox(width: 8),
+              // Live tactile progress ring pill
+              _ProgressRingBadge(
+                done: snapshot.doneCount,
+                total: snapshot.totalCount,
+                color: allDone ? p.routine : p.schedule,
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+        ] else ...[
+          // Compact v3.0 ritual & progress strip (zero duplicate date header!)
+          Row(
+            children: [
+              Text(
+                _greeting(),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const Spacer(),
+              Builder(
+                builder: (ritualCtx) => ClayIconButton(
+                  icon: !hasMorningPlanToday
+                      ? LucideIcons.sunrise
+                      : (hasShutdownToday
+                          ? LucideIcons.check
+                          : LucideIcons.moon),
+                  tooltip: !hasMorningPlanToday
+                      ? 'Morning Plan'
+                      : 'Evening Shutdown',
+                  size: 36,
+                  iconColor: !hasMorningPlanToday
+                      ? p.sunshine
+                      : (hasShutdownToday ? p.routine : p.accent),
+                  onPressed: () {
+                    if (!hasMorningPlanToday) {
+                      MorningPlanScreen.open(ritualCtx, controller: ctrl);
+                    } else {
+                      EveningShutdownScreen.open(ritualCtx, controller: ctrl);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              _ProgressRingBadge(
+                done: snapshot.doneCount,
+                total: snapshot.totalCount,
+                color: allDone ? p.routine : p.schedule,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
 
         // -------------------------------------------------------------------
         // 2. ONE SIGNATURE FOCAL ARTIFACT: THE DOTARO DAY RIBBON STAGE
@@ -565,17 +617,26 @@ class _TodayScreenState extends State<TodayScreen> {
                                       fontWeight: FontWeight.w700,
                                     ),
                           ),
-                          const Spacer(),
-                          Text(
-                            snapshot.nextUpSubtitle,
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: p.textSecondary,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              nextUpItem == null
+                                  ? 'Calm slate'
+                                  : snapshot.nextUpSubtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.end,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: p.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
                           ),
                         ],
                       ),
@@ -589,6 +650,16 @@ class _TodayScreenState extends State<TodayScreen> {
                             .displaySmall
                             ?.copyWith(fontSize: 25, height: 1.14),
                       ),
+                      if (nextUpItem == null &&
+                          snapshot.nextUpSubtitle.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          snapshot.nextUpSubtitle,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: p.textSecondary,
+                              ),
+                        ),
+                      ],
 
                       if (nextUpItem != null) ...[
                         const SizedBox(height: 18),

@@ -2,6 +2,10 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
+#if canImport(AppIntents)
+import AppIntents
+#endif
+
 @available(iOS 16.2, *)
 private struct DotaroIslandTheme {
   static func color(for accent: String) -> Color {
@@ -12,6 +16,8 @@ private struct DotaroIslandTheme {
       return Color(red: 0.50, green: 0.46, blue: 0.88)
     case "amber":
       return Color(red: 0.90, green: 0.67, blue: 0.30)
+    case "teal":
+      return Color(red: 0.14, green: 0.61, blue: 0.70)
     default: // terracotta
       return Color(red: 0.90, green: 0.42, blue: 0.35)
     }
@@ -26,6 +32,18 @@ private struct DotaroIslandTheme {
       return "sparkles"
     case "pinned":
       return "hourglass"
+    case "gym_rest":
+      return "dumbbell.fill"
+    case "run":
+      return "figure.run"
+    case "sleep_check":
+      return "moon.zzz.fill"
+    case "sleep_active":
+      return "moon.stars.fill"
+    case "bill":
+      return "creditcard.fill"
+    case "alert":
+      return "bell.badge.fill"
     default:
       return "flame.fill"
     }
@@ -56,6 +74,9 @@ struct DotaroLiveActivityWidget: Widget {
       let accent = DotaroIslandTheme.color(for: context.state.accent)
       let icon = DotaroIslandTheme.symbol(for: context.state.kind, badge: context.state.badge)
       let range = DotaroIslandTheme.interval(for: context.state)
+      let countsDown = context.state.kind != "run" && context.state.kind != "sleep_active"
+      let isSleepCheck = context.state.kind == "sleep_check"
+      let isAlertBanner = context.state.kind == "alert" || context.state.kind == "bill"
 
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 10) {
@@ -92,7 +113,7 @@ struct DotaroLiveActivityWidget: Widget {
                 .foregroundStyle(.white.opacity(0.55))
             }
           } else {
-            Text(timerInterval: range, countsDown: true)
+            Text(timerInterval: range, countsDown: countsDown)
               .font(.system(size: 21, weight: .bold, design: .rounded))
               .monospacedDigit()
               .foregroundStyle(.white)
@@ -101,7 +122,53 @@ struct DotaroLiveActivityWidget: Widget {
           }
         }
 
-        if !context.state.isPaused {
+        if isSleepCheck {
+          HStack(spacing: 8) {
+            #if canImport(AppIntents)
+            if #available(iOS 17.0, *) {
+              Button(intent: CancelSleepCheckIntent()) {
+                Text("I'm Awake")
+                  .font(.system(size: 12, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 7)
+                  .background(Color.white.opacity(0.16), in: Capsule())
+              }
+              .buttonStyle(.plain)
+
+              Button(intent: ConfirmSleepCheckIntent()) {
+                Text("Yes, Sleeping")
+                  .font(.system(size: 12, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 7)
+                  .background(accent, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+            #endif
+          }
+        } else if isAlertBanner {
+          HStack(spacing: 8) {
+            Text("Tap to open in Dotaro")
+              .font(.system(size: 11, weight: .medium, design: .rounded))
+              .foregroundStyle(.white.opacity(0.7))
+            Spacer()
+            #if canImport(AppIntents)
+            if #available(iOS 17.0, *) {
+              Button(intent: DismissIslandAlertIntent()) {
+                Text("Got It")
+                  .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 14)
+                  .padding(.vertical, 6)
+                  .background(accent, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+            #endif
+          }
+        } else if !context.state.isPaused && countsDown {
           ProgressView(timerInterval: range, countsDown: true) {
             EmptyView()
           } currentValueLabel: {
@@ -120,6 +187,9 @@ struct DotaroLiveActivityWidget: Widget {
       let accent = DotaroIslandTheme.color(for: context.state.accent)
       let icon = DotaroIslandTheme.symbol(for: context.state.kind, badge: context.state.badge)
       let range = DotaroIslandTheme.interval(for: context.state)
+      let countsDown = context.state.kind != "run" && context.state.kind != "sleep_active"
+      let isSleepCheck = context.state.kind == "sleep_check"
+      let isAlertBanner = context.state.kind == "alert" || context.state.kind == "bill"
 
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
@@ -142,7 +212,7 @@ struct DotaroLiveActivityWidget: Widget {
               .monospacedDigit()
               .foregroundStyle(.white.opacity(0.8))
           } else {
-            Text(timerInterval: range, countsDown: true)
+            Text(timerInterval: range, countsDown: countsDown)
               .font(.system(size: 17, weight: .bold, design: .rounded))
               .monospacedDigit()
               .foregroundStyle(.white)
@@ -157,17 +227,67 @@ struct DotaroLiveActivityWidget: Widget {
               .font(.system(size: 14, weight: .semibold, design: .rounded))
               .foregroundStyle(.white)
               .lineLimit(1)
-            if context.state.isPaused {
+            if isSleepCheck {
+              HStack(spacing: 8) {
+                #if canImport(AppIntents)
+                if #available(iOS 17.0, *) {
+                  Button(intent: CancelSleepCheckIntent()) {
+                    Text("I'm Awake")
+                      .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                      .foregroundStyle(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 6)
+                      .background(Color.white.opacity(0.16), in: Capsule())
+                  }
+                  .buttonStyle(.plain)
+
+                  Button(intent: ConfirmSleepCheckIntent()) {
+                    Text("Yes, Sleeping")
+                      .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                      .foregroundStyle(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 6)
+                      .background(accent, in: Capsule())
+                  }
+                  .buttonStyle(.plain)
+                }
+                #endif
+              }
+            } else if isAlertBanner {
+              HStack(spacing: 8) {
+                Text("Dotaro Dynamic Island Alert")
+                  .font(.system(size: 11, weight: .medium, design: .rounded))
+                  .foregroundStyle(.white.opacity(0.68))
+                Spacer()
+                #if canImport(AppIntents)
+                if #available(iOS 17.0, *) {
+                  Button(intent: DismissIslandAlertIntent()) {
+                    Text("Got It")
+                      .font(.system(size: 11, weight: .bold, design: .rounded))
+                      .foregroundStyle(.white)
+                      .padding(.horizontal, 12)
+                      .padding(.vertical, 5)
+                      .background(accent, in: Capsule())
+                  }
+                  .buttonStyle(.plain)
+                }
+                #endif
+              }
+            } else if context.state.isPaused {
               Text("Paused · tap to resume in Dotaro")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(.white.opacity(0.65))
-            } else {
+            } else if countsDown {
               ProgressView(timerInterval: range, countsDown: true) {
                 EmptyView()
               } currentValueLabel: {
                 EmptyView()
               }
               .tint(accent)
+            } else {
+              Text(context.state.kind == "sleep_active" ? "Counting sleep calmly until you wake" : "Recording GPS track in background")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(accent)
             }
           }
           .padding(.top, 2)
@@ -185,7 +305,7 @@ struct DotaroLiveActivityWidget: Widget {
             .foregroundStyle(.white.opacity(0.82))
             .frame(minWidth: 42, alignment: .trailing)
         } else {
-          Text(timerInterval: range, countsDown: true)
+          Text(timerInterval: range, countsDown: countsDown)
             .font(.system(size: 12, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(accent)
@@ -212,5 +332,9 @@ struct DotaroLiveActivityBundle: WidgetBundle {
     DotaroCountdownWidget()
     DotaroChecklistWidget()
     DotaroDailyRingWidget()
+    DotaroFuelWidget()
+    DotaroFitnessWidget()
+    DotaroMindWidget()
+    DotaroVaultWidget()
   }
 }

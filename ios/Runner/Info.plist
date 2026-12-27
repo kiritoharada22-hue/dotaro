@@ -44,7 +44,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Dotaro uses your camera to scan class or work timetables into schedules.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Dotaro uses your location only when you attach or check a location-based reminder.</string>
+	<string>Dotaro uses your location to track your Morning Runs, recommend nearby running routes, and support location-based reminders.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Dotaro uses background location only while an active GPS Morning Run is recording so your route stays accurate in your pocket.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dotaro uses your microphone for hands-free voice capture of schedules and deadlines.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -58,6 +60,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>location</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

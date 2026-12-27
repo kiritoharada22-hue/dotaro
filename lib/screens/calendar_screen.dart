@@ -20,9 +20,14 @@ import 'item_detail_screen.dart';
 enum _CalendarMode { day, week, month }
 
 class CalendarScreen extends StatefulWidget {
-  const CalendarScreen({super.key, required this.controller});
+  const CalendarScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInShell = false,
+  });
 
   final TempoController controller;
+  final bool embeddedInShell;
 
   @override
   State<CalendarScreen> createState() => _CalendarScreenState();
@@ -161,29 +166,36 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final dayItems = _itemsForDay(_selectedDay);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 128),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        widget.embeddedInShell ? 4 : 14,
+        20,
+        136,
+      ),
       children: [
-        // Editorial Header
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Calendar',
-                style: Theme.of(context).textTheme.displaySmall,
+        if (!widget.embeddedInShell) ...[
+          // Editorial Header
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Calendar',
+                  style: Theme.of(context).textTheme.displaySmall,
+                ),
               ),
-            ),
-            ClayChip(
-              label: s.holidayMode ? 'Holiday On' : 'Holiday',
-              icon: LucideIcons.palmtree,
-              selected: s.holidayMode,
-              color: p.warning,
-              onTap: () => ctrl.updateSettings(
-                s.copyWith(holidayMode: !s.holidayMode),
+              ClayChip(
+                label: s.holidayMode ? 'Holiday On' : 'Holiday',
+                icon: LucideIcons.palmtree,
+                selected: s.holidayMode,
+                color: p.warning,
+                onTap: () => ctrl.updateSettings(
+                  s.copyWith(holidayMode: !s.holidayMode),
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
 
         // Gliding Clay-Taffy Segment Switcher + Copy Week
         Row(

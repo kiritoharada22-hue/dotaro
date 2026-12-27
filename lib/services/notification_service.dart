@@ -198,6 +198,7 @@ class NotificationService {
     required AppSettings settings,
     required DateTime now,
     List<CompletionRecord> completions = const [],
+    List<PlannedReminder> extraReminders = const [],
     int maxSlots = maxPendingSlots,
   }) {
     final candidates = <PlannedReminder>[];
@@ -421,6 +422,30 @@ class NotificationService {
       }
     }
 
+    // Merge Life OS reminders (Bill Deadlines, Subscriptions, Birthdays,
+    // Bedtime Auto-Sleep, Hydration, Flashcards & D-Days) with quiet hours!
+    for (final extra in extraReminders) {
+      if (!extra.fireAt.isAfter(now)) continue;
+      final adjusted = _applyQuietHours(
+        extra.fireAt,
+        settings: settings,
+        urgent: extra.urgent,
+      );
+      if (!adjusted.isAfter(now)) continue;
+      candidates.add(
+        PlannedReminder(
+          id: extra.id,
+          itemId: extra.itemId,
+          notificationId: extra.notificationId,
+          fireAt: adjusted,
+          kind: extra.kind,
+          title: extra.title,
+          body: extra.body,
+          urgent: extra.urgent,
+        ),
+      );
+    }
+
     candidates.sort((a, b) => a.fireAt.compareTo(b.fireAt));
     if (candidates.length > maxSlots) {
       return candidates.sublist(0, maxSlots);
@@ -450,6 +475,8 @@ class NotificationService {
     }
     return day.add(Duration(minutes: end));
   }
+
+  static int stableIdFor(String key) => _stableId(key);
 
   static int _stableId(String key) {
     var hash = 0;
@@ -495,12 +522,14 @@ class NotificationService {
     required List<TempoItemModel> items,
     required AppSettings settings,
     List<CompletionRecord> completions = const [],
+    List<PlannedReminder> extraReminders = const [],
   }) async {
     final now = DateTime.now();
     final planned = planUpcomingReminders(
       items: items,
       settings: settings,
       completions: completions,
+      extraReminders: extraReminders,
       now: now,
     );
     _lastPlanned = planned;

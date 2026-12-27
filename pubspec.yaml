@@ -1,7 +1,7 @@
 name: tempo
 description: "Dotaro — Calm Schedules, Deadlines & Routines with silky handmade claymorphism UI."
 publish_to: 'none'
-version: 2.0.0+2
+version: 3.0.0+3
 
 environment:
   sdk: ^3.14.3
@@ -30,6 +30,8 @@ dependencies:
   speech_to_text: ^7.5.0
   image_picker: ^1.2.4
   geolocator: ^14.2.0
+  flutter_map: ^8.2.2
+  latlong2: ^0.9.1
   web: ^1.1.2
 
 dev_dependencies:

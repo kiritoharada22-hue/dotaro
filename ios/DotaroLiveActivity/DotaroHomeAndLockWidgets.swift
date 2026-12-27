@@ -1,6 +1,10 @@
 import SwiftUI
 import WidgetKit
 
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
+
 #if canImport(AppIntents)
 import AppIntents
 #endif
@@ -25,6 +29,116 @@ struct ToggleRoutineIntent: AppIntent {
   func perform() async throws -> some IntentResult {
     DotaroSharedStore.enqueueToggledRoutine(id: routineId)
     WidgetCenter.shared.reloadAllTimelines()
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct LogWaterWidgetIntent: AppIntent {
+  static var title: LocalizedStringResource = "Log 250ml Water"
+  static var description = IntentDescription("Logs a glass of water directly from the Dotaro Fuel widget.")
+
+  func perform() async throws -> some IntentResult {
+    DotaroSharedStore.enqueueWaterTap()
+    WidgetCenter.shared.reloadAllTimelines()
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct LogProteinWidgetIntent: AppIntent {
+  static var title: LocalizedStringResource = "Log 25g Protein"
+  static var description = IntentDescription("Logs 25g protein directly from the Dotaro Fuel widget.")
+
+  func perform() async throws -> some IntentResult {
+    DotaroSharedStore.enqueueProteinTap()
+    WidgetCenter.shared.reloadAllTimelines()
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct LogMoodWidgetIntent: AppIntent {
+  static var title: LocalizedStringResource = "Log Mood Bead"
+  static var description = IntentDescription("Logs today's ceramic mood bead directly from the Dotaro Mind widget.")
+
+  @Parameter(title: "Mood Key")
+  var moodKey: String
+
+  @Parameter(title: "Mood Label")
+  var moodLabel: String
+
+  init() {
+    self.moodKey = "calm"
+    self.moodLabel = "Calm"
+  }
+
+  init(moodKey: String, moodLabel: String) {
+    self.moodKey = moodKey
+    self.moodLabel = moodLabel
+  }
+
+  func perform() async throws -> some IntentResult {
+    DotaroSharedStore.enqueueMoodLog(moodKey: moodKey, moodLabel: moodLabel)
+    WidgetCenter.shared.reloadAllTimelines()
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct CancelSleepCheckIntent: LiveActivityIntent {
+  static var title: LocalizedStringResource = "I'm Awake (Cancel Sleep)"
+  static var description = IntentDescription("Cancels Dotaro's Dynamic Island sleep check-in when you are still awake.")
+
+  func perform() async throws -> some IntentResult {
+    DotaroSharedStore.setSleepCheckAction("cancelled")
+    #if canImport(ActivityKit)
+    for activity in Activity<DotaroActivityAttributes>.activities {
+      await activity.end(nil, dismissalPolicy: .immediate)
+    }
+    #endif
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct ConfirmSleepCheckIntent: LiveActivityIntent {
+  static var title: LocalizedStringResource = "Yes, I'm Sleeping"
+  static var description = IntentDescription("Confirms sleep tracking immediately from Dotaro's Dynamic Island.")
+
+  func perform() async throws -> some IntentResult {
+    DotaroSharedStore.setSleepCheckAction("confirmed")
+    #if canImport(ActivityKit)
+    for activity in Activity<DotaroActivityAttributes>.activities {
+      let prev = activity.content.state
+      let nextState = DotaroActivityAttributes.ContentState(
+        title: "Counting sleep · wake anytime",
+        badge: "SLEEPING",
+        accent: "indigo",
+        kind: "sleep_active",
+        startEpochMs: prev.startEpochMs,
+        endEpochMs: prev.startEpochMs + (14 * 3600 * 1000),
+        isPaused: false,
+        pausedRemainingSeconds: 0
+      )
+      await activity.update(ActivityContent(state: nextState, staleDate: Date().addingTimeInterval(14 * 3600)))
+    }
+    #endif
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct DismissIslandAlertIntent: LiveActivityIntent {
+  static var title: LocalizedStringResource = "Dismiss Dotaro Alert"
+  static var description = IntentDescription("Dismisses an active Dotaro reminder banner from the Dynamic Island.")
+
+  func perform() async throws -> some IntentResult {
+    #if canImport(ActivityKit)
+    for activity in Activity<DotaroActivityAttributes>.activities {
+      await activity.end(nil, dismissalPolicy: .immediate)
+    }
+    #endif
     return .result()
   }
 }
@@ -558,5 +672,363 @@ struct DotaroDailyRingWidget: Widget {
     .configurationDisplayName("Daily Rhythm Ring")
     .description("A calm progress ring showing today's completed dots right on your Lock Screen.")
     .supportedFamilies([.accessoryCircular, .accessoryInline])
+  }
+}
+
+// MARK: - 5. Fuel Carafe & Caffeine Widget (Interactive +250ml / +25g + Lock Circular)
+
+@available(iOS 16.2, *)
+struct DotaroFuelWidgetView: View {
+  @Environment(\.widgetFamily) private var family
+  @Environment(\.colorScheme) private var colorScheme
+  let entry: DotaroWidgetEntry
+
+  var body: some View {
+    let snap = entry.snapshot
+    let ratio = min(max(Double(snap.safeWaterMl) / Double(snap.safeWaterGoalMl), 0.0), 1.0)
+    let teal = Color(red: 0.14, green: 0.61, blue: 0.70)
+
+    if family == .accessoryCircular {
+      Gauge(value: ratio) {
+        Image(systemName: "drop.fill")
+      } currentValueLabel: {
+        Text("\(Int(ratio * 100))%")
+          .font(.system(size: 13, weight: .heavy, design: .rounded))
+      }
+      .gaugeStyle(.accessoryCircular)
+      .widgetAccentable()
+      .dotaroWidgetBackground { Color.clear }
+      .widgetURL(URL(string: "dotaro://life"))
+    } else {
+      let p = DotaroPalette(isDark: colorScheme == .dark)
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Image(systemName: "drop.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(teal)
+          Text("FUEL")
+            .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+            .tracking(0.6)
+            .foregroundStyle(teal)
+          Spacer()
+          Text(snap.safeCaffeineLabel)
+            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .foregroundStyle(p.textMuted)
+            .lineLimit(1)
+        }
+
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+          Text("\(snap.safeWaterMl)")
+            .font(.system(size: 22, weight: .heavy, design: .rounded))
+            .foregroundStyle(p.textPrimary)
+          Text("/ \(snap.safeWaterGoalMl) ml")
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(p.textMuted)
+        }
+
+        GeometryReader { geo in
+          ZStack(alignment: .leading) {
+            Capsule().fill(teal.opacity(p.isDark ? 0.22 : 0.16))
+            Capsule().fill(teal).frame(width: max(8, geo.size.width * ratio))
+          }
+        }
+        .frame(height: 6)
+
+        Text("Protein \(snap.safeProteinG) / \(snap.safeProteinGoalG)g")
+          .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+          .foregroundStyle(p.textMuted)
+
+        Spacer(minLength: 0)
+
+        HStack(spacing: 6) {
+          #if canImport(AppIntents)
+          if #available(iOS 17.0, *) {
+            Button(intent: LogWaterWidgetIntent()) {
+              Text("+250ml")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(teal, in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            if family == .systemMedium {
+              Button(intent: LogProteinWidgetIntent()) {
+                Text("+25g Protein")
+                  .font(.system(size: 11, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 5)
+                  .background(p.routine, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          #endif
+        }
+      }
+      .padding(14)
+      .dotaroWidgetBackground {
+        LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+      }
+      .widgetURL(URL(string: "dotaro://life"))
+    }
+  }
+}
+
+@available(iOS 16.2, *)
+struct DotaroFuelWidget: Widget {
+  let kind = "DotaroFuelWidget"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: DotaroTimelineProvider()) { entry in
+      DotaroFuelWidgetView(entry: entry)
+    }
+    .configurationDisplayName("Hydration & Fuel")
+    .description("Log water or protein in 1 tap and glance at your caffeine clear clock.")
+    .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
+  }
+}
+
+// MARK: - 6. Fitness & Morning Run Pulse Widget
+
+@available(iOS 16.2, *)
+struct DotaroFitnessWidgetView: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let entry: DotaroWidgetEntry
+
+  var body: some View {
+    let p = DotaroPalette(isDark: colorScheme == .dark)
+    let snap = entry.snapshot
+
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 5) {
+        Image(systemName: "figure.run")
+          .font(.system(size: 11, weight: .bold))
+          .foregroundStyle(p.routine)
+        Text("FITNESS STUDIO")
+          .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+          .tracking(0.6)
+          .foregroundStyle(p.routine)
+      }
+
+      Text(String(format: "%.1f km", snap.safeWeeklyRunKm))
+        .font(.system(size: 24, weight: .heavy, design: .rounded))
+        .foregroundStyle(p.textPrimary)
+
+      Text("\(snap.safeWeeklyWorkouts) sessions this week")
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(p.textMuted)
+
+      Spacer(minLength: 0)
+
+      HStack(spacing: 6) {
+        Image(systemName: "dumbbell.fill")
+          .font(.system(size: 10, weight: .bold))
+          .foregroundStyle(p.schedule)
+        Text("Next: \(snap.safeNextSplitName)")
+          .font(.system(size: 11.5, weight: .bold, design: .rounded))
+          .foregroundStyle(p.textPrimary)
+          .lineLimit(1)
+      }
+      Text("\(snap.safeLatestPrSummary) · \(snap.safeLastSleepLabel)")
+        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+        .foregroundStyle(p.textMuted)
+        .lineLimit(1)
+    }
+    .padding(14)
+    .dotaroWidgetBackground {
+      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    .widgetURL(URL(string: "dotaro://life"))
+  }
+}
+
+@available(iOS 16.2, *)
+struct DotaroFitnessWidget: Widget {
+  let kind = "DotaroFitnessWidget"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: DotaroTimelineProvider()) { entry in
+      DotaroFitnessWidgetView(entry: entry)
+    }
+    .configurationDisplayName("Gym & Morning Run")
+    .description("Weekly running kilometers, workout count, and your next gym split.")
+    .supportedFamilies([.systemSmall, .systemMedium])
+  }
+}
+
+// MARK: - 7. Mind Mood Beads & Kiln Widget (Interactive 1-Tap Mood)
+
+@available(iOS 16.2, *)
+struct DotaroMindWidgetView: View {
+  @Environment(\.widgetFamily) private var family
+  @Environment(\.colorScheme) private var colorScheme
+  let entry: DotaroWidgetEntry
+
+  private func moodColor(_ key: String) -> Color {
+    switch key {
+    case "radiant": return Color(red: 0.92, green: 0.72, blue: 0.35)
+    case "calm": return Color(red: 0.18, green: 0.66, blue: 0.50)
+    case "steady": return Color(red: 0.40, green: 0.38, blue: 0.91)
+    case "foggy": return Color(red: 0.58, green: 0.58, blue: 0.67)
+    case "drained": return Color(red: 0.93, green: 0.39, blue: 0.33)
+    default: return Color.gray.opacity(0.28)
+    }
+  }
+
+  var body: some View {
+    let p = DotaroPalette(isDark: colorScheme == .dark)
+    let snap = entry.snapshot
+    let moods: [(String, String)] = [
+      ("radiant", "Radiant"),
+      ("calm", "Calm"),
+      ("steady", "Steady"),
+      ("foggy", "Foggy"),
+      ("drained", "Drained")
+    ]
+
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Image(systemName: "sparkles")
+          .font(.system(size: 11, weight: .bold))
+          .foregroundStyle(p.accent)
+        Text("MIND · \(snap.safeClayDrops) CLAY")
+          .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+          .tracking(0.6)
+          .foregroundStyle(p.accent)
+        Spacer()
+        Text("\(snap.safeKilnCount)/6 Kiln")
+          .font(.system(size: 10, weight: .bold, design: .rounded))
+          .foregroundStyle(p.textMuted)
+      }
+
+      Text("Today: \(snap.safeTodayMood)")
+        .font(.system(size: 14, weight: .bold, design: .rounded))
+        .foregroundStyle(p.textPrimary)
+
+      HStack(spacing: 6) {
+        ForEach(Array(snap.safeMoodWeek.enumerated()), id: \.offset) { _, key in
+          Circle()
+            .fill(moodColor(key))
+            .frame(width: 12, height: 12)
+        }
+      }
+
+      Spacer(minLength: 0)
+
+      #if canImport(AppIntents)
+      if #available(iOS 17.0, *), family == .systemMedium {
+        HStack(spacing: 6) {
+          ForEach(moods, id: \.0) { item in
+            Button(intent: LogMoodWidgetIntent(moodKey: item.0, moodLabel: item.1)) {
+              Text(item.1)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(moodColor(item.0), in: Capsule())
+            }
+            .buttonStyle(.plain)
+          }
+        }
+      }
+      #endif
+    }
+    .padding(14)
+    .dotaroWidgetBackground {
+      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    .widgetURL(URL(string: "dotaro://mind"))
+  }
+}
+
+@available(iOS 16.2, *)
+struct DotaroMindWidget: Widget {
+  let kind = "DotaroMindWidget"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: DotaroTimelineProvider()) { entry in
+      DotaroMindWidgetView(entry: entry)
+    }
+    .configurationDisplayName("Mind Beads & Kiln")
+    .description("Log your mood bead in 1 tap and see your 7-day ceramic mosaic & Clay Drops.")
+    .supportedFamilies([.systemSmall, .systemMedium])
+  }
+}
+
+// MARK: - 8. Vault D-Day, Budget & Circle Birthday Widget
+
+@available(iOS 16.2, *)
+struct DotaroVaultWidgetView: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let entry: DotaroWidgetEntry
+
+  var body: some View {
+    let p = DotaroPalette(isDark: colorScheme == .dark)
+    let snap = entry.snapshot
+
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 5) {
+        Image(systemName: "wallet.pass.fill")
+          .font(.system(size: 11, weight: .bold))
+          .foregroundStyle(p.schedule)
+        Text("VAULT PULSE")
+          .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+          .tracking(0.6)
+          .foregroundStyle(p.schedule)
+      }
+
+      Text("\(snap.safePinnedCountdownDays)d · \(snap.safePinnedCountdownTitle)")
+        .font(.system(size: 14, weight: .heavy, design: .rounded))
+        .foregroundStyle(p.textPrimary)
+        .lineLimit(1)
+
+      Text(String(format: "Spent %@%.0f / %@%.0f today", snap.safeCurrency, snap.safeTodaySpend, snap.safeCurrency, snap.safeDailyBudget))
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(p.textMuted)
+
+      Spacer(minLength: 0)
+
+      HStack(spacing: 5) {
+        Image(systemName: "creditcard.fill")
+          .font(.system(size: 10, weight: .bold))
+          .foregroundStyle(snap.safeUnpaidBillsCount > 0 ? p.deadline : p.routine)
+        Text(snap.safeNextBillSummary)
+          .font(.system(size: 11, weight: .bold, design: .rounded))
+          .foregroundStyle(p.textPrimary)
+          .lineLimit(1)
+      }
+
+      HStack(spacing: 5) {
+        Image(systemName: "gift.fill")
+          .font(.system(size: 10, weight: .bold))
+          .foregroundStyle(p.accent)
+        Text(snap.safeNextBirthdaySummary)
+          .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+          .foregroundStyle(p.textMuted)
+          .lineLimit(1)
+      }
+    }
+    .padding(14)
+    .dotaroWidgetBackground {
+      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    .widgetURL(URL(string: "dotaro://vault"))
+  }
+}
+
+@available(iOS 16.2, *)
+struct DotaroVaultWidget: Widget {
+  let kind = "DotaroVaultWidget"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: DotaroTimelineProvider()) { entry in
+      DotaroVaultWidgetView(entry: entry)
+    }
+    .configurationDisplayName("Vault D-Day & Budget")
+    .description("Pinned countdown, daily spend budget, and upcoming Circle birthdays.")
+    .supportedFamilies([.systemSmall, .systemMedium])
   }
 }

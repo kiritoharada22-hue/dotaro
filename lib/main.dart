@@ -1,32 +1,34 @@
 ﻿import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/app_database.dart';
+import 'domain/life_os_models.dart';
 import 'domain/models.dart';
 import 'domain/repeat_engine.dart';
 import 'screens/add_edit_sheet.dart';
-import 'screens/all_items_screen.dart';
-import 'screens/calendar_screen.dart';
-import 'screens/focus_screen.dart';
+import 'screens/focus_world_screen.dart';
 import 'screens/item_detail_screen.dart';
-import 'screens/settings_screen.dart';
-import 'screens/today_screen.dart';
+import 'screens/life_world_screen.dart';
+import 'screens/mind_world_screen.dart';
+import 'screens/plan_world_screen.dart';
+import 'screens/today_world_screen.dart';
+import 'screens/vault_world_screen.dart';
 import 'services/clay_shader_loader.dart';
+import 'services/run_route_service.dart';
 import 'services/sound_haptics.dart';
 import 'services/widget_sync_service.dart';
 import 'state/tempo_controller.dart';
 import 'theme/tempo_theme.dart';
 import 'widgets/clay_glass.dart';
-import 'widgets/clay_motion.dart';
 import 'widgets/dotaro_opening_morph.dart';
+import 'widgets/liquid_bend_navbar.dart';
 
 /// Background isolate callback for Android interactive Routine Checklist Widget:
 /// toggles routine done/undone directly in Drift & refreshes all home widgets
@@ -109,7 +111,7 @@ void main() async {
 
   final db = AppDatabase();
   final controller = TempoController(db: db);
-  await controller.initialize();
+  await controller.initialize(seedIfEmpty: false);
 
   runApp(TempoApp(controller: controller));
 }
@@ -125,8 +127,6 @@ class TempoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Only listens to Settings changes (Theme/Preset/Frame) so routine ticks
-    // never rebuild the entire MaterialApp tree!
     return ValueListenableBuilder<AppSettings>(
       valueListenable: controller.settingsListenable,
       builder: (context, settings, _) {
@@ -160,8 +160,10 @@ class TempoApp extends StatelessWidget {
 }
 
 /// Minimal warm ceramic mobile studio frame on wide Web screens (> 580px).
-/// Native edge-to-edge full screen on mobile devices & Android APK.
-class _ResponsivePreviewHost extends StatelessWidget {
+/// Native edge-to-edge full screen on mobile devices & Android/iOS builds.
+/// Preserves ONE stable Navigator subtree across Mobile Preview Frame toggles
+/// so pushed routes (like Settings) never crash when switching bezel mode!
+class _ResponsivePreviewHost extends StatefulWidget {
   const _ResponsivePreviewHost({
     required this.controller,
     required this.child,
@@ -171,21 +173,42 @@ class _ResponsivePreviewHost extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_ResponsivePreviewHost> createState() => _ResponsivePreviewHostState();
+}
+
+class _ResponsivePreviewHostState extends State<_ResponsivePreviewHost> {
+  final GlobalKey<NavigatorState> _innerNavKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> _innerMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
+  @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final showFrame =
-        kIsWeb && size.width > 580 && controller.settings.phoneFrameOnWeb;
-    if (!showFrame) return child;
+        kIsWeb && size.width > 580 && widget.controller.settings.phoneFrameOnWeb;
+
+    // Single persistent Navigator tree kept alive across frame toggles
+    final appCanvas = ScaffoldMessenger(
+      key: _innerMessengerKey,
+      child: Navigator(
+        key: _innerNavKey,
+        onGenerateRoute: (_) => MaterialPageRoute<void>(
+          builder: (_) => widget.child,
+        ),
+      ),
+    );
+
+    if (!showFrame) return appCanvas;
 
     final p = TempoPalette.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final preset = TempoThemePreset.fromKey(controller.settings.themePreset);
+    final preset = TempoThemePreset.fromKey(widget.controller.settings.themePreset);
 
     return Scaffold(
       body: AmbientMeshBackground(
+        livingSky: widget.controller.lifeOs.prefs.livingSkyEnabled,
         child: Column(
           children: [
-            // Quiet, understated studio bar
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
               child: GlassSurface(
@@ -222,7 +245,7 @@ class _ResponsivePreviewHost extends StatelessWidget {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      'Dotaro',
+                      'Dotaro v3.0',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(width: 6),
@@ -232,13 +255,14 @@ class _ResponsivePreviewHost extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     IconButton(
-                      tooltip:
-                          isDark ? 'Switch to Light' : 'Switch to Espresso Dark',
+                      tooltip: isDark
+                          ? 'Switch to Porcelain Light'
+                          : 'Switch to Velvet Obsidian',
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
                         SoundHaptics.tap();
-                        controller.updateSettings(
-                          controller.settings.copyWith(
+                        widget.controller.updateSettings(
+                          widget.controller.settings.copyWith(
                             themeMode:
                                 isDark ? ThemeMode.light : ThemeMode.dark,
                           ),
@@ -257,8 +281,8 @@ class _ResponsivePreviewHost extends StatelessWidget {
                         SoundHaptics.tap();
                         final idx = (TempoThemePreset.values.indexOf(preset) + 1) %
                             TempoThemePreset.values.length;
-                        controller.updateSettings(
-                          controller.settings.copyWith(
+                        widget.controller.updateSettings(
+                          widget.controller.settings.copyWith(
                             themePreset: TempoThemePreset.values[idx].name,
                           ),
                         );
@@ -274,8 +298,9 @@ class _ResponsivePreviewHost extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
                         SoundHaptics.tap();
-                        controller.updateSettings(
-                          controller.settings.copyWith(phoneFrameOnWeb: false),
+                        widget.controller.updateSettings(
+                          widget.controller.settings
+                              .copyWith(phoneFrameOnWeb: false),
                         );
                       },
                       icon: Icon(
@@ -321,13 +346,7 @@ class _ResponsivePreviewHost extends StatelessWidget {
                         ),
                         padding: const EdgeInsets.only(top: 12, bottom: 8),
                       ),
-                      child: ScaffoldMessenger(
-                        child: Navigator(
-                          onGenerateRoute: (_) => MaterialPageRoute<void>(
-                            builder: (_) => child,
-                          ),
-                        ),
-                      ),
+                      child: appCanvas,
                     ),
                   ),
                 ),
@@ -340,6 +359,10 @@ class _ResponsivePreviewHost extends StatelessWidget {
   }
 }
 
+/// Dotaro v3.0 Calm Life OS Shell:
+/// - 6 Worlds (`Today · Plan · Focus · Life · Mind · Vault`)
+/// - Signature Liquid-Bend Zen Pill -> Concentric Frosted Liquid-Glass Crescent
+/// - Unified Live Session Floating Mini-Pill (GPS Run / Gym Rest / Ritual / Focus)
 class TempoHomeShell extends StatefulWidget {
   const TempoHomeShell({super.key, required this.controller});
 
@@ -351,8 +374,8 @@ class TempoHomeShell extends StatefulWidget {
 
 class _TempoHomeShellState extends State<TempoHomeShell>
     with WidgetsBindingObserver {
-  int _tabIndex = 0;
   bool _dockMinimized = false;
+  bool _crescentOpen = false;
   bool _userDragging = false;
   Timer? _restoreDockTimer;
   StreamSubscription<String>? _openItemSub;
@@ -380,6 +403,8 @@ class _TempoHomeShellState extends State<TempoHomeShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       widget.controller.onAppResumed();
+    } else if (state == AppLifecycleState.paused) {
+      widget.controller.onAppPaused();
     }
   }
 
@@ -395,11 +420,12 @@ class _TempoHomeShellState extends State<TempoHomeShell>
     );
   }
 
-  void _selectTab(int idx) {
+  void _selectWorld(DotaroWorld world) {
     _expandDock();
-    if (_tabIndex == idx) return;
-    SoundHaptics.tap();
-    setState(() => _tabIndex = idx);
+    widget.controller.lifeOs.navigateTo(world);
+    if (_crescentOpen && mounted) {
+      setState(() => _crescentOpen = false);
+    }
   }
 
   void _expandDock() {
@@ -410,6 +436,7 @@ class _TempoHomeShellState extends State<TempoHomeShell>
   }
 
   void _minimizeDockOnScroll() {
+    if (_crescentOpen) return;
     if (!_dockMinimized && mounted) {
       setState(() => _dockMinimized = true);
     }
@@ -422,7 +449,6 @@ class _TempoHomeShellState extends State<TempoHomeShell>
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
-    // Only respond to primary vertical page scrolling (never horizontal carousels)
     if (notification.metrics.axis != Axis.vertical ||
         notification.metrics.maxScrollExtent <= 24) {
       return false;
@@ -435,11 +461,9 @@ class _TempoHomeShellState extends State<TempoHomeShell>
     } else if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta ?? 0;
       if (delta.abs() < 1.2) return false;
-      // Scrolling UP immediately restores the full floating pill anywhere on the page!
       if (delta < -2.2 || notification.metrics.pixels <= 8) {
         _expandDock();
       } else if (delta > 1.4 && notification.metrics.pixels > 16) {
-        // Scrolling DOWN smoothly folds into the 54×54 '+' orb!
         _minimizeDockOnScroll();
       }
     } else if (notification is ScrollEndNotification) {
@@ -459,8 +483,10 @@ class _TempoHomeShellState extends State<TempoHomeShell>
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
+    final los = widget.controller.lifeOs;
+
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: Listenable.merge([widget.controller, los]),
       builder: (context, _) {
         final focusNotice = widget.controller.consumeFocusNotice();
         if (focusNotice != null) {
@@ -473,19 +499,25 @@ class _TempoHomeShellState extends State<TempoHomeShell>
           });
         }
 
-        final showMiniFocus = widget.controller.focusHasActiveSession;
+        final activeWorld = los.activeWorld;
+        final hasLiveSession = los.activeIdleSession != null ||
+            los.runActive ||
+            los.hasActiveGymRest ||
+            los.activeRitual != null ||
+            widget.controller.focusHasActiveSession;
 
         return Scaffold(
           body: AmbientMeshBackground(
+            livingSky: los.prefs.livingSkyEnabled,
             child: Stack(
               children: [
-                // Main page content wrapped in vertical scroll listener
+                // 1. Active World Content
                 SafeArea(
                   bottom: false,
                   child: NotificationListener<ScrollNotification>(
                     onNotification: _onScrollNotification,
                     child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 280),
+                      duration: const Duration(milliseconds: 260),
                       switchInCurve: Curves.easeOutCubic,
                       switchOutCurve: Curves.easeInCubic,
                       transitionBuilder: (child, anim) => FadeTransition(
@@ -493,83 +525,106 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                         child: child,
                       ),
                       child: KeyedSubtree(
-                        key: ValueKey<int>(_tabIndex),
-                        child: switch (_tabIndex) {
-                          0 => TodayScreen(controller: widget.controller),
-                          1 => CalendarScreen(controller: widget.controller),
-                          2 => AllItemsScreen(controller: widget.controller),
-                          _ => SettingsScreen(controller: widget.controller),
+                        key: ValueKey<DotaroWorld>(activeWorld),
+                        child: switch (activeWorld) {
+                          DotaroWorld.today =>
+                            TodayWorldScreen(controller: widget.controller),
+                          DotaroWorld.plan =>
+                            PlanWorldScreen(controller: widget.controller),
+                          DotaroWorld.focus =>
+                            FocusWorldScreen(controller: widget.controller),
+                          DotaroWorld.life =>
+                            LifeWorldScreen(controller: widget.controller),
+                          DotaroWorld.mind =>
+                            MindWorldScreen(controller: widget.controller),
+                          DotaroWorld.vault =>
+                            VaultWorldScreen(controller: widget.controller),
                         },
                       ),
                     ),
                   ),
                 ),
 
-                // Subtle bottom fade scrim (shrinks cleanly while dock is minimized)
+                // 2. Subtle bottom fade scrim (never covers app content!)
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: 0,
                   child: IgnorePointer(
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 340),
-                      curve: Curves.easeInOutCubicEmphasized,
-                      height: _dockMinimized ? 44 : 80,
+                      duration: const Duration(milliseconds: 300),
+                      height: _crescentOpen
+                          ? 110
+                          : (_dockMinimized ? 40 : 72),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
                             p.canvasBgBottom.withValues(alpha: 0.0),
-                            p.canvasBgBottom.withValues(alpha: 0.88),
+                            p.canvasBgBottom.withValues(alpha: 0.84),
                           ],
-                          stops: const [0.0, 0.72],
+                          stops: const [0.0, 0.78],
                         ),
                       ),
                     ),
                   ),
                 ),
 
-                // Persistent Floating Mini Focus Timer Pill (visible across all tabs while Pomodoro runs!)
-                if (showMiniFocus)
+                // 3. Transparent tap-outside dismiss barrier (zero full-screen blur!)
+                if (_crescentOpen)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => setState(() => _crescentOpen = false),
+                    ),
+                  ),
+
+                // 4. Unified Floating Live Session Mini-Pill (GPS Run / Gym Rest / Ritual / Focus)
+                if (hasLiveSession && !_crescentOpen)
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 92,
+                    bottom: 84,
                     child: SafeArea(
                       top: false,
                       child: Center(
-                        child: _FloatingMiniFocusPill(
+                        child: _UnifiedLiveSessionPill(
                           controller: widget.controller,
                         ),
                       ),
                     ),
                   ),
 
-                // Floating Centered-'+' Morphing Clay Pill Navbar
+                // 5. Signature Liquid-Bend Zen Pill -> Frosted Liquid-Glass Crescent
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: 0,
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-                      child: _MorphingClayDock(
-                        selectedIndex: _tabIndex,
-                        minimized: _dockMinimized,
-                        onSelectTab: _selectTab,
-                        onTapAdd: (fabCtx) {
-                          _expandDock();
-                          final palette = TempoPalette.of(fabCtx);
-                          AddEditItemSheet.show(
-                            fabCtx,
-                            controller: widget.controller,
-                            sourceColor: palette.deadline,
-                            sourceRadius: 27,
-                          );
-                        },
-                      ),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: LiquidBendCrescentNavbar(
+                      activeWorld: activeWorld,
+                      minimized: _dockMinimized,
+                      isOpen: _crescentOpen,
+                      onToggleOpen: (open) {
+                        _restoreDockTimer?.cancel();
+                        setState(() {
+                          _crescentOpen = open;
+                          if (open) _dockMinimized = false;
+                        });
+                      },
+                      onSelectWorld: _selectWorld,
+                      onTapQuickAdd: (fabCtx) {
+                        setState(() => _crescentOpen = false);
+                        final palette = TempoPalette.of(fabCtx);
+                        AddEditItemSheet.show(
+                          fabCtx,
+                          controller: widget.controller,
+                          sourceColor: palette.claySurface,
+                          sourceRadius: 27,
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -582,9 +637,10 @@ class _TempoHomeShellState extends State<TempoHomeShell>
   }
 }
 
-/// Persistent compact floating clay timer pill when a Focus Pomodoro sprint is active.
-class _FloatingMiniFocusPill extends StatelessWidget {
-  const _FloatingMiniFocusPill({required this.controller});
+/// Persistent compact floating clay pill displaying whichever live session is
+/// currently ticking: GPS Morning Run, Gym Auto-Rest, Chained Ritual, or Focus.
+class _UnifiedLiveSessionPill extends StatelessWidget {
+  const _UnifiedLiveSessionPill({required this.controller});
 
   final TempoController controller;
 
@@ -597,438 +653,245 @@ class _FloatingMiniFocusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
+    final los = controller.lifeOs;
+
+    // Priority 0: Live Sleep / Custom Dynamic Island Check-In or Active Tracking
+    if (los.activeIdleSession != null) {
+      final s = los.activeIdleSession!;
+      final now = DateTime.now();
+      final col = Color(s.accentHex);
+      final label = s.confirmed
+          ? '${s.trackerName} · ${RunRouteService.formatDuration(now.difference(s.startedAt).inSeconds)}'
+          : '${s.promptQuestion} · ${_fmt(s.checkExpiresAt == null ? 0 : s.checkExpiresAt!.difference(now).inSeconds.clamp(0, 3600))}';
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: p.scheduleCard,
+        accentColor: col,
+        elevation: 0.9,
+        padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+        onTap: () => los.navigateTo(DotaroWorld.life, subtab: 'Rest'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.moon, size: 15, color: col),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 185),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: col,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: s.confirmed ? 'Wake Up & Log' : 'I\'m Awake (Cancel)',
+              onPressed: () {
+                if (s.confirmed) {
+                  los.finishActiveIdleSession();
+                } else {
+                  los.cancelActiveIdleSession();
+                }
+              },
+              icon: Icon(
+                s.confirmed ? LucideIcons.check : LucideIcons.x,
+                size: 15,
+                color: s.confirmed ? p.routine : p.deadline,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 1: Live GPS Morning Run
+    if (los.runActive) {
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: p.routineCard,
+        accentColor: p.routine,
+        elevation: 0.9,
+        padding: const EdgeInsets.fromLTRB(14, 7, 10, 7),
+        onTap: () => los.navigateTo(DotaroWorld.life, subtab: 'Fitness'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.footprints, size: 15, color: p.routine),
+            const SizedBox(width: 8),
+            Text(
+              '${los.runDistanceKm.toStringAsFixed(2)} km · ${RunRouteService.formatDuration(los.runElapsedSec)}',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: p.routine,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: los.runPaused ? 'Resume run' : 'Pause run',
+              onPressed: () {
+                SoundHaptics.tap();
+                los.toggleRunPause();
+              },
+              icon: Icon(
+                los.runPaused ? LucideIcons.play : LucideIcons.pause,
+                size: 15,
+                color: p.routine,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 2: Gym Auto-Rest Timer
+    if (los.hasActiveGymRest) {
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: p.scheduleCard,
+        accentColor: p.schedule,
+        elevation: 0.9,
+        padding: const EdgeInsets.fromLTRB(14, 7, 10, 7),
+        onTap: () => los.navigateTo(DotaroWorld.life, subtab: 'Fitness'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.dumbbell, size: 15, color: p.schedule),
+            const SizedBox(width: 8),
+            Text(
+              'Rest ${_fmt(los.gymRestRemainingSec)}',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: p.schedule,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Skip rest',
+              onPressed: () => los.stopGymRestTimer(),
+              icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 3: Chained Ritual Player
+    if (los.activeRitual != null) {
+      final r = los.activeRitual!;
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: p.routineCard,
+        accentColor: p.routine,
+        elevation: 0.9,
+        padding: const EdgeInsets.fromLTRB(14, 7, 10, 7),
+        onTap: () => los.navigateTo(DotaroWorld.focus, subtab: 'Rituals'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.listChecks, size: 15, color: p.routine),
+            const SizedBox(width: 8),
+            Text(
+              '${_fmt(los.ritualStepRemainingSec)} · ${los.ritualStepIndex + 1}/${r.steps.length}',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: p.routine,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: los.ritualRunning ? 'Pause ritual' : 'Resume ritual',
+              onPressed: () {
+                SoundHaptics.tap();
+                los.toggleRitualPause();
+              },
+              icon: Icon(
+                los.ritualRunning ? LucideIcons.pause : LucideIcons.play,
+                size: 15,
+                color: p.routine,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 4: Focus Pomodoro Sprint
     final accent = controller.focusIsBreak ? p.routine : p.deadline;
     final linked = controller.focusLinkedItem;
     final rem = controller.focusRemainingSeconds;
     final running = controller.focusRunning;
 
-    return Builder(
-      builder: (pillCtx) => ClayCard(
-        borderRadius: 24,
-        surfaceColor: controller.focusIsBreak ? p.routineCard : p.deadlineCard,
-        accentColor: accent,
-        elevation: 0.9,
-        padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
-        onTap: () {
-          ClayMorphRoute.pushFromContext<void>(
-            originContext: pillCtx,
-            sourceColor:
-                controller.focusIsBreak ? p.routineCard : p.deadlineCard,
-            sourceRadius: 24,
-            builder: (_) => FocusScreen(
-              controller: controller,
-              linkedItem: linked,
+    return ClayCard(
+      borderRadius: 24,
+      surfaceColor: controller.focusIsBreak ? p.routineCard : p.deadlineCard,
+      accentColor: accent,
+      elevation: 0.9,
+      padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+      onTap: () => los.navigateTo(DotaroWorld.focus, subtab: 'Timer'),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: running ? accent : p.textMuted,
+              shape: BoxShape.circle,
             ),
-          );
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: running ? accent : p.textMuted,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _fmt(rem),
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: accent,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            if (linked != null) ...[
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
-                child: Text(
-                  linked.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            _fmt(rem),
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: accent,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
+          ),
+          if (linked != null) ...[
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 115),
+              child: Text(
+                linked.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-            ],
-            const SizedBox(width: 6),
+            ),
+          ],
+          const SizedBox(width: 6),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: running ? 'Pause focus' : 'Resume focus',
+            onPressed: () {
+              SoundHaptics.tap();
+              controller.toggleFocusStartPause();
+            },
+            icon: Icon(
+              running ? LucideIcons.pause : LucideIcons.play,
+              size: 16,
+              color: accent,
+            ),
+          ),
+          if (!running)
             IconButton(
               visualDensity: VisualDensity.compact,
-              tooltip: running ? 'Pause focus' : 'Resume focus',
+              tooltip: 'Dismiss paused timer',
               onPressed: () {
                 SoundHaptics.tap();
-                controller.toggleFocusStartPause();
+                controller.dismissFocusTimer();
               },
-              icon: Icon(
-                running ? LucideIcons.pause : LucideIcons.play,
-                size: 16,
-                color: accent,
-              ),
+              icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
             ),
-            if (!running)
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Dismiss paused timer',
-                onPressed: () {
-                  SoundHaptics.tap();
-                  controller.dismissFocusTimer();
-                },
-                icon: Icon(
-                  LucideIcons.x,
-                  size: 15,
-                  color: p.textMuted,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Unified Centered-'+' Floating Ceramic Clay Pill Navbar:
-/// - Full pill when resting/staying or scrolling up (~350×58):
-///   [Today] [Calendar] [(+)] [All] [Settings] with gliding clay lozenge.
-/// - While scrolling down, both side wings symmetrically tuck inward & fade
-///   behind the centered '+' medallion, collapsing all the way down into an
-///   ultra-minimal 54×54 porcelain-rimmed floating '+' orb.
-class _MorphingClayDock extends StatefulWidget {
-  const _MorphingClayDock({
-    required this.selectedIndex,
-    required this.minimized,
-    required this.onSelectTab,
-    required this.onTapAdd,
-  });
-
-  final int selectedIndex;
-  final bool minimized;
-  final ValueChanged<int> onSelectTab;
-  final void Function(BuildContext fabCtx) onTapAdd;
-
-  @override
-  State<_MorphingClayDock> createState() => _MorphingClayDockState();
-}
-
-class _MorphingClayDockState extends State<_MorphingClayDock>
-    with TickerProviderStateMixin {
-  late final AnimationController _glideCtrl;
-  late final AnimationController _morphCtrl;
-  late double _fromSlot;
-  late double _toSlot;
-  bool _plusPressed = false;
-
-  double _slotForTab(int tabIdx) =>
-      (tabIdx < 2 ? tabIdx : tabIdx + 1).toDouble();
-
-  @override
-  void initState() {
-    super.initState();
-    _fromSlot = _slotForTab(widget.selectedIndex);
-    _toSlot = _fromSlot;
-    _glideCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 380),
-      value: 1.0,
-    );
-    _morphCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 380),
-      reverseDuration: const Duration(milliseconds: 400),
-      value: widget.minimized ? 1.0 : 0.0,
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant _MorphingClayDock oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectedIndex != widget.selectedIndex) {
-      _fromSlot = _currentSlot;
-      _toSlot = _slotForTab(widget.selectedIndex);
-      _glideCtrl.forward(from: 0.0);
-    }
-    if (oldWidget.minimized != widget.minimized) {
-      if (widget.minimized) {
-        _morphCtrl.forward();
-      } else {
-        _morphCtrl.reverse();
-      }
-    }
-  }
-
-  double get _currentSlot {
-    final t = Curves.easeInOutCubicEmphasized.transform(_glideCtrl.value);
-    return _fromSlot + (_toSlot - _fromSlot) * t;
-  }
-
-  double _lerp(double a, double b, double t) => a + (b - a) * t;
-
-  @override
-  void dispose() {
-    _glideCtrl.dispose();
-    _morphCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TempoPalette.of(context);
-    final leftTabs = <(int, IconData, String)>[
-      (0, LucideIcons.sun, 'Today'),
-      (1, LucideIcons.calendarDays, 'Calendar'),
-    ];
-    final rightTabs = <(int, IconData, String)>[
-      (2, LucideIcons.layers, 'All'),
-      (3, LucideIcons.settings, 'Settings'),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final fullW = constraints.maxWidth.clamp(280.0, 368.0);
-        const miniSize = 54.0;
-        const fullH = 58.0;
-        const fullPad = 5.0;
-        final fullInnerW = fullW - fullPad * 2;
-        const fullInnerH = fullH - fullPad * 2;
-        final slotW = fullInnerW / 5.0;
-
-        return AnimatedBuilder(
-          animation: Listenable.merge([_glideCtrl, _morphCtrl]),
-          builder: (context, _) {
-            final t =
-                Curves.easeInOutCubicEmphasized.transform(_morphCtrl.value);
-            final dockW = _lerp(fullW, miniSize, t);
-            final dockH = _lerp(fullH, miniSize, t);
-            final outerRadius = dockH * 0.5;
-            final pad = _lerp(fullPad, 5.0, t);
-
-            final wingsOpacity = (1.0 - t * 2.15).clamp(0.0, 1.0);
-            final wingSlide = t * 22.0;
-
-            final plusSize = _lerp(44.0, 42.0, t);
-            final plusIconSize = _lerp(21.0, 20.0, t);
-
-            final glideRaw = _glideCtrl.value;
-            final slotPos = _currentSlot;
-            final stretch = math.sin(glideRaw * math.pi) * 0.16;
-            final lozengeW = slotW * (1.0 + stretch);
-            final lozengeLeft = (slotPos * slotW - (lozengeW - slotW) * 0.5)
-                .clamp(0.0, fullInnerW - lozengeW);
-
-            final plusBg = p.isDark ? p.deadline : p.textPrimary;
-
-            return Align(
-              // Glides smoothly from centered pill -> bottom-right corner when
-              // scrolling down so it NEVER blocks center list card text!
-              alignment: Alignment.lerp(
-                Alignment.bottomCenter,
-                Alignment.bottomRight,
-                t,
-              )!,
-              child: SizedBox(
-                width: dockW,
-                height: dockH,
-                child: GlassSurface(
-                  strong: true,
-                  borderRadius: outerRadius,
-                  padding: EdgeInsets.all(pad),
-                  child: ClipRRect(
-                    borderRadius:
-                        BorderRadius.circular((dockH - pad * 2) * 0.5),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        if (wingsOpacity > 0.005)
-                          IgnorePointer(
-                            ignoring: t > 0.30,
-                            child: Opacity(
-                              opacity: wingsOpacity,
-                              child: OverflowBox(
-                                alignment: Alignment.center,
-                                minWidth: fullInnerW,
-                                maxWidth: fullInnerW,
-                                minHeight: fullInnerH,
-                                maxHeight: fullInnerH,
-                                child: SizedBox(
-                                  width: fullInnerW,
-                                  height: fullInnerH,
-                                  child: Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      Positioned(
-                                        left: lozengeLeft,
-                                        top: 0,
-                                        bottom: 0,
-                                        width: lozengeW,
-                                        child: Container(
-                                          decoration: BoxDecoration(
-                                            color: p.clayWell,
-                                            borderRadius: BorderRadius.circular(
-                                              fullInnerH * 0.5,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      Row(
-                                        children: [
-                                          ...leftTabs.map(
-                                            (tab) => Expanded(
-                                              child: Transform.translate(
-                                                offset: Offset(wingSlide, 0),
-                                                child: _buildTabCell(
-                                                  context: context,
-                                                  p: p,
-                                                  tabIndex: tab.$1,
-                                                  icon: tab.$2,
-                                                  label: tab.$3,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          const Expanded(
-                                            child: SizedBox.shrink(),
-                                          ),
-                                          ...rightTabs.map(
-                                            (tab) => Expanded(
-                                              child: Transform.translate(
-                                                offset: Offset(-wingSlide, 0),
-                                                child: _buildTabCell(
-                                                  context: context,
-                                                  p: p,
-                                                  tabIndex: tab.$1,
-                                                  icon: tab.$2,
-                                                  label: tab.$3,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        Builder(
-                          builder: (fabCtx) => Tooltip(
-                            message: 'Add entry',
-                            waitDuration: const Duration(milliseconds: 700),
-                            verticalOffset: 34,
-                            child: Semantics(
-                              label: 'Add new item',
-                              button: true,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTapDown: (_) =>
-                                    setState(() => _plusPressed = true),
-                                onTapCancel: () =>
-                                    setState(() => _plusPressed = false),
-                                onTapUp: (_) =>
-                                    setState(() => _plusPressed = false),
-                                onTap: () {
-                                  SoundHaptics.tap();
-                                  widget.onTapAdd(fabCtx);
-                                },
-                                child: AnimatedScale(
-                                  scale: _plusPressed ? 0.90 : 1.0,
-                                  duration: const Duration(milliseconds: 120),
-                                  curve: Curves.easeOutCubic,
-                                  child: Container(
-                                    width: plusSize,
-                                    height: plusSize,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color.lerp(
-                                            plusBg,
-                                            Colors.white,
-                                            0.15,
-                                          )!,
-                                          plusBg,
-                                          Color.lerp(
-                                            plusBg,
-                                            Colors.black,
-                                            0.12,
-                                          )!,
-                                        ],
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: plusBg.withValues(
-                                            alpha: p.isDark ? 0.44 : 0.34,
-                                          ),
-                                          blurRadius: 12,
-                                          offset: const Offset(0, 4),
-                                          spreadRadius: -2,
-                                        ),
-                                      ],
-                                    ),
-                                    child: Icon(
-                                      LucideIcons.plus,
-                                      size: plusIconSize,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildTabCell({
-    required BuildContext context,
-    required TempoPalette p,
-    required int tabIndex,
-    required IconData icon,
-    required String label,
-  }) {
-    final selected = tabIndex == widget.selectedIndex;
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => widget.onSelectTab(tabIndex),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected ? p.textPrimary : p.textMuted,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.fade,
-              softWrap: false,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    fontSize: 9.5,
-                    height: 1.15,
-                    color: selected ? p.textPrimary : p.textMuted,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

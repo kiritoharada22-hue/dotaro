@@ -18,9 +18,12 @@ class WidgetStudioScreen extends StatelessWidget {
     final p = TempoPalette.of(context);
 
     return ListenableBuilder(
-      listenable: controller,
+      listenable: Listenable.merge([controller, controller.lifeOs]),
       builder: (context, _) {
         final snap = controller.widgetSnapshot;
+        final los = controller.lifeOs;
+        final cur = los.prefs.currencySymbol;
+        final pinned = los.pinnedCountdown;
 
         return Scaffold(
           body: AmbientMeshBackground(
@@ -438,10 +441,217 @@ class WidgetStudioScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 18),
+
+                  // 4. Fuel Carafe & Caffeine Widget (Interactive iOS 17+)
+                  Text(
+                    '4. Fuel Carafe & Protein (Interactive +250ml)',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  ClayCard(
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const ClaySculpture(
+                          assetName: 'life_fuel.png',
+                          fallbackIcon: LucideIcons.droplets,
+                          fallbackColor: Color(0xFF249BB3),
+                          size: 46,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${los.todayHydrationMl} / ${los.prefs.dailyWaterGoalMl} ml',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              Text(
+                                'Protein ${los.todayProteinGrams}/${los.prefs.dailyProteinGoalG}g · Caffeine ${los.activeCaffeineMg().round()}mg',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        ClayChip(
+                          label: '+250ml',
+                          selected: true,
+                          color: const Color(0xFF249BB3),
+                          onTap: () => los.logDrink(name: 'Water', ml: 250),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 5. Fitness & Morning Run Pulse Widget
+                  Text(
+                    '5. Fitness & Run Pulse',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  ClayCard(
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const ClaySculpture(
+                          assetName: 'life_run.png',
+                          fallbackIcon: LucideIcons.footprints,
+                          fallbackColor: Color(0xFF2DA87F),
+                          size: 46,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${los.weeklyRunKm.toStringAsFixed(1)} km this week · ${los.weeklyWorkoutCount} sessions',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                'Next split: ${los.gymSplits.isNotEmpty ? los.gymSplits.first.name : 'Push Day'} · ${los.sleepLogs.isNotEmpty ? '${los.sleepLogs.last.hours.toStringAsFixed(1)}h sleep' : 'Auto-Sleep armed'}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 6. Mind Beads & Kiln Widget
+                  Text(
+                    '6. Mind Beads & Kiln Shelf (1-Tap Mood)',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  ClayCard(
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const ClaySculpture(
+                          assetName: 'mind_journal.png',
+                          fallbackIcon: LucideIcons.sparkles,
+                          fallbackColor: Color(0xFF9B63E8),
+                          size: 46,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Mood: ${los.todayJournal?.mood.label ?? 'Tap a bead to log'}',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                '${los.clayDrops} Clay Drops · ${los.unlockedKilnIds.length}/6 Kiln vessels',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 7. Vault D-Day & Budget Pulse Widget
+                  Text(
+                    '7. Vault D-Day & Daily Budget',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  ClayCard(
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const ClaySculpture(
+                          assetName: 'vault_jar.png',
+                          fallbackIcon: LucideIcons.wallet,
+                          fallbackColor: Color(0xFF249BB3),
+                          size: 46,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                pinned != null
+                                    ? '${pinned.title} · in ${pinned.daysRemaining()}d'
+                                    : 'No D-Day countdown pinned',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                los.unpaidBillsSorted.isNotEmpty
+                                    ? 'Bill due: ${los.unpaidBillsSorted.first.title} ($cur${los.unpaidBillsSorted.first.amount.toStringAsFixed(0)}) · Spent $cur${los.todaySpend.toStringAsFixed(0)}/$cur${los.prefs.dailyBudget.toStringAsFixed(0)}'
+                                    : 'All bills clear · Spent $cur${los.todaySpend.toStringAsFixed(0)}/$cur${los.prefs.dailyBudget.toStringAsFixed(0)} today',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 8. 7-Mode Dynamic Island Live Hub Preview
+                  Text(
+                    'Dynamic Island (All Notifications + 7 Live Modes)',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF141218),
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(LucideIcons.bellRing,
+                                size: 14, color: p.deadline),
+                            const SizedBox(width: 6),
+                            Text(
+                              'ALL ALERTS ROUTED TO DYNAMIC ISLAND',
+                              style: TextStyle(
+                                color: p.deadline,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.7,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Focus · Chained Rituals · Gym Rest · GPS Run · Auto-Sleep Check-In ("I\'m Awake / Yes") · Bill & Birthday Alerts ("Got It") · Pinned Schedules',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11.5,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 22),
 
                   ClayButton(
-                    label: 'Sync All Widgets Now',
+                    label: 'Sync All 8 Widgets Now',
                     icon: LucideIcons.refreshCw,
                     color: p.schedule,
                     expanded: true,
@@ -450,12 +660,13 @@ class WidgetStudioScreen extends StatelessWidget {
                         items: controller.items,
                         completions: controller.completions,
                         settings: controller.settings,
+                        lifeOsExtras: controller.lifeOs.buildWidgetExtras(),
                       );
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content:
-                                Text('Pushed latest snapshot to home widgets.'),
+                                Text('Pushed latest v3.0 snapshot to all home widgets.'),
                           ),
                         );
                       }

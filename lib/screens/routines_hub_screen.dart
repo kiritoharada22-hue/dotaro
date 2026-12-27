@@ -15,9 +15,14 @@ import 'weekly_rhythm_screen.dart';
 
 /// Routines Consistency Heatmap, Streaks & Step Timers.
 class RoutinesHubScreen extends StatelessWidget {
-  const RoutinesHubScreen({super.key, required this.controller});
+  const RoutinesHubScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInShell = false,
+  });
 
   final TempoController controller;
+  final bool embeddedInShell;
 
   @override
   Widget build(BuildContext context) {
@@ -32,35 +37,39 @@ class RoutinesHubScreen extends StatelessWidget {
             .toList();
         final heatmap = controller.routineHeatmap(today: now);
 
-        return Scaffold(
-          body: AmbientMeshBackground(
-            child: SafeArea(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        final listBody = ListView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            embeddedInShell ? 6 : 12,
+            20,
+            embeddedInShell ? 136 : 32,
+          ),
+          children: [
+            if (!embeddedInShell) ...[
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      ClayIconButton(
-                        icon: LucideIcons.arrowLeft,
-                        tooltip: 'Back',
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Routines & Heatmap',
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                      ),
-                      const ClaySculpture(
-                        assetName: 'clay_routine.png',
-                        fallbackIcon: LucideIcons.flame,
-                        fallbackColor: Color(0xFF47A67D),
-                        size: 44,
-                      ),
-                    ],
+                  ClayIconButton(
+                    icon: LucideIcons.arrowLeft,
+                    tooltip: 'Back',
+                    onPressed: () => Navigator.pop(context),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Routines & Heatmap',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                  ),
+                  const ClaySculpture(
+                    assetName: 'clay_routine.png',
+                    fallbackIcon: LucideIcons.flame,
+                    fallbackColor: Color(0xFF47A67D),
+                    size: 44,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+            ],
 
                   // 12-week Warm Ceramic Consistency Heatmap
                   GlassSurface(
@@ -509,8 +518,12 @@ class RoutinesHubScreen extends StatelessWidget {
                       );
                     }),
                 ],
-              ),
-            ),
+              );
+
+        if (embeddedInShell) return listBody;
+        return Scaffold(
+          body: AmbientMeshBackground(
+            child: SafeArea(child: listBody),
           ),
         );
       },
