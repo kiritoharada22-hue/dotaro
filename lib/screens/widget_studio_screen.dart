@@ -1,13 +1,15 @@
-﻿import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+﻿import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
 
-/// Live in-app Widget Studio previewing the 3 Android Home-Screen Widgets
-/// (Today Overview, Countdown, Checklist) kept in sync via home_widget.
+/// Live in-app Widget Studio previewing ALL 8 Home Screen Widgets (Small,
+/// Medium & new Large 4×4 Life OS Command Center) + 6 iOS Lock Screen Widgets
+/// (Circular Rings, Inline Glance & Progress-Bar Rectangular Strips), plus a
+/// crystal-clear 2-step iOS Widget Gallery discovery guide.
 class WidgetStudioScreen extends StatelessWidget {
   const WidgetStudioScreen({super.key, required this.controller});
 
@@ -24,12 +26,16 @@ class WidgetStudioScreen extends StatelessWidget {
         final los = controller.lifeOs;
         final cur = los.prefs.currencySymbol;
         final pinned = los.pinnedCountdown;
+        final waterRatio = los.todayHydrationProgress;
+        final budgetRatio = los.prefs.dailyBudget <= 0
+            ? 0.0
+            : (los.todaySpend / los.prefs.dailyBudget).clamp(0.0, 1.0);
 
         return Scaffold(
           body: AmbientMeshBackground(
             child: SafeArea(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
                 children: [
                   Row(
                     children: [
@@ -53,16 +59,80 @@ class WidgetStudioScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Live preview of your Home Screen & iOS Lock Screen widgets. Long-press your Home or Lock Screen → tap + → search Dotaro.',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
 
-                  // iOS Lock Screen Widgets Preview (Inline + Circular Ring + Rectangular)
+                  // 2-Step iOS Widget Gallery Discovery Guide
+                  ClayCard(
+                    borderRadius: 24,
+                    surfaceColor: p.scheduleCard,
+                    accentColor: p.schedule,
+                    padding: const EdgeInsets.all(15),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(LucideIcons.sparkles,
+                                size: 15, color: p.schedule),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                'HOW TO ADD ALL 8 HOME & 6 LOCK WIDGETS',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: p.schedule,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.6,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '1. Home Screen (Small · Medium · Large 4×4): Long-press any empty space → tap + → search "Dotaro" → swipe sideways across all 8 widget cards.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '2. Lock Screen (6 Info-Dense Widgets): Long-press Lock Screen → Customize → Lock Screen → tap below the clock → search "Dotaro" → swipe sideways for Rings, Command Strip, Live Deadline, Fuel, Fitness & Vault.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 10),
+                        ClayButton(
+                          label: 'Sync All Widgets Now',
+                          icon: LucideIcons.refreshCw,
+                          color: p.schedule,
+                          compact: true,
+                          expanded: true,
+                          onPressed: () async {
+                            await controller.widgetSync.syncToHomeWidgets(
+                              items: controller.items,
+                              completions: controller.completions,
+                              settings: controller.settings,
+                              lifeOsExtras: controller.lifeOs.buildWidgetExtras(),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Synced Dotaro v3.1 snapshot to all 8 Home & 6 Lock Screen widgets.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // iOS Lock Screen Widgets Preview (All 6 Rich Widgets!)
                   Text(
-                    'Lock Screen Widgets (iOS 16+)',
+                    '6 Lock Screen Widgets (iOS 16+ · Animated Counters)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -86,7 +156,7 @@ class WidgetStudioScreen extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        // Inline top-of-clock widget
+                        // 1. Inline top-of-clock live countdown
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -124,91 +194,61 @@ class WidgetStudioScreen extends StatelessWidget {
                               ),
                         ),
                         const SizedBox(height: 12),
+
+                        // Row A: 3 Circular Rings (Daily Ring · Fuel Drop · Weekly Run km)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            _LockRingPreview(
+                              color: p.routine,
+                              topValue: '${snap.doneCount}',
+                              bottomLabel: '/${snap.totalCount}',
+                            ),
+                            _LockRingPreview(
+                              color: const Color(0xFF249BB3),
+                              topValue: '${(waterRatio * 100).round()}%',
+                              bottomLabel: 'Fuel',
+                            ),
+                            _LockRingPreview(
+                              color: p.deadline,
+                              topValue: los.weeklyRunKm.toStringAsFixed(1),
+                              bottomLabel: 'km',
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Row B: Info-dense Rectangular Command Strip + Vault Budget/Bills Strip
                         Row(
                           children: [
-                            // Circular Daily Ring widget
-                            Container(
-                              width: 58,
-                              height: 58,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withValues(alpha: 0.08),
-                                border: Border.all(
-                                  color: p.routine.withValues(alpha: 0.85),
-                                  width: 3.5,
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    '${snap.doneCount}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                      height: 1.0,
-                                    ),
-                                  ),
-                                  Text(
-                                    '/${snap.totalCount}',
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.65),
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                            Expanded(
+                              child: _LockRectPreview(
+                                accent: p.deadline,
+                                kicker:
+                                    'DOTARO · ${snap.doneCount}/${snap.totalCount} · ${(waterRatio * 100).round()}%',
+                                title: snap.nextUpTitle,
+                                progress: snap.totalCount == 0
+                                    ? 1.0
+                                    : (snap.doneCount / snap.totalCount)
+                                        .clamp(0.0, 1.0),
+                                footer: los.unpaidBillsSorted.isNotEmpty
+                                    ? '${los.unpaidBillsSorted.first.title} ($cur${los.unpaidBillsSorted.first.amount.toStringAsFixed(0)})'
+                                    : snap.nextUpSubtitle,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            // Rectangular Next Up widget
+                            const SizedBox(width: 8),
                             Expanded(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 9,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'DOTARO · ${snap.doneCount}/${snap.totalCount}',
-                                      style: TextStyle(
-                                        color: p.deadline,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      snap.nextUpTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    Text(
-                                      snap.nextUpSubtitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.68),
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              child: _LockRectPreview(
+                                accent: p.schedule,
+                                kicker:
+                                    'VAULT · $cur${los.todaySpend.toStringAsFixed(0)}/$cur${los.prefs.dailyBudget.toStringAsFixed(0)}',
+                                title: pinned != null
+                                    ? '${pinned.daysRemaining()}d · ${pinned.title}'
+                                    : 'Budget & Bills',
+                                progress: budgetRatio,
+                                footer: los.sleepLogs.isNotEmpty
+                                    ? '${los.sleepLogs.last.hours.toStringAsFixed(1)}h sleep'
+                                    : 'Auto-Sleep armed',
                               ),
                             ),
                           ],
@@ -218,9 +258,9 @@ class WidgetStudioScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 22),
 
-                  // 1. Today Overview Widget (4x2)
+                  // NEW Large 4x4 Life OS Command Center Widget
                   Text(
-                    '1. Today Overview (4×2)',
+                    '1. Large 4×4 Life OS Command Center (NEW)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -228,23 +268,25 @@ class WidgetStudioScreen extends StatelessWidget {
                     borderRadius: 28,
                     surfaceColor: p.claySurface,
                     accentColor: p.schedule,
-                    padding: const EdgeInsets.all(18),
+                    padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
+                            DotaroBead(color: p.deadline, size: 8),
+                            const SizedBox(width: 7),
                             Text(
-                              'DOTARO · ${snap.dateLabel}',
+                              'DOTARO · ${snap.dateLabel.toUpperCase()}',
                               style: Theme.of(context)
                                   .textTheme
                                   .labelSmall
-                                  ?.copyWith(color: p.schedule),
+                                  ?.copyWith(fontWeight: FontWeight.w800),
                             ),
                             const Spacer(),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                                horizontal: 9,
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
@@ -261,13 +303,16 @@ class WidgetStudioScreen extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
                         if (snap.todayRows.isEmpty)
-                          const Text('Nothing today. Tap to add.')
+                          Text(
+                            '${snap.nextUpTitle} · ${snap.nextUpSubtitle}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          )
                         else
-                          ...snap.todayRows.take(4).map(
+                          ...snap.todayRows.take(3).map(
                                 (row) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 7),
+                                  padding: const EdgeInsets.only(bottom: 5),
                                   child: Row(
                                     children: [
                                       Container(
@@ -286,13 +331,13 @@ class WidgetStudioScreen extends StatelessWidget {
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontWeight: FontWeight.w700,
+                                            fontSize: 12.5,
                                             decoration: row.done
                                                 ? TextDecoration.lineThrough
                                                 : null,
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 10),
                                       Text(
                                         row.subtitle,
                                         style: Theme.of(context)
@@ -303,6 +348,89 @@ class WidgetStudioScreen extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: p.clayWell,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'FUEL · +250ml',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: const Color(0xFF249BB3),
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${los.todayHydrationMl}/${los.prefs.dailyWaterGoalMl}ml',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    ClayProgressBar(
+                                      value: waterRatio,
+                                      color: const Color(0xFF249BB3),
+                                      height: 5,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: p.clayWell,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'FITNESS & REST',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: p.routine,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${los.weeklyRunKm.toStringAsFixed(1)}km · ${los.weeklyWorkoutCount} sess',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      los.sleepLogs.isNotEmpty
+                                          ? '${los.sleepLogs.last.hours.toStringAsFixed(1)}h sleep'
+                                          : 'Auto-Sleep armed',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -310,7 +438,7 @@ class WidgetStudioScreen extends StatelessWidget {
 
                   // 2. Countdown Widget (2x2)
                   Text(
-                    '2. Deadline Countdown (2×2)',
+                    '2. Deadline Countdown (2×2 + Lock Strip)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -370,7 +498,7 @@ class WidgetStudioScreen extends StatelessWidget {
 
                   // 3. Routine Checklist Widget (4x2)
                   Text(
-                    '3. Routine Checklist (4×2)',
+                    '3. Routine Checklist (4×2 Interactive)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -443,7 +571,7 @@ class WidgetStudioScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
 
-                  // 4. Fuel Carafe & Caffeine Widget (Interactive iOS 17+)
+                  // 4. Fuel Carafe & Caffeine Widget
                   Text(
                     '4. Fuel Carafe & Protein (Interactive +250ml)',
                     style: Theme.of(context).textTheme.titleMedium,
@@ -489,7 +617,7 @@ class WidgetStudioScreen extends StatelessWidget {
 
                   // 5. Fitness & Morning Run Pulse Widget
                   Text(
-                    '5. Fitness & Run Pulse',
+                    '5. Fitness & Run Pulse (Home + Lock Ring)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -565,7 +693,7 @@ class WidgetStudioScreen extends StatelessWidget {
 
                   // 7. Vault D-Day & Budget Pulse Widget
                   Text(
-                    '7. Vault D-Day & Daily Budget',
+                    '7. Vault D-Day, Bills & Daily Budget',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -607,7 +735,7 @@ class WidgetStudioScreen extends StatelessWidget {
 
                   // 8. 7-Mode Dynamic Island Live Hub Preview
                   Text(
-                    'Dynamic Island (All Notifications + 7 Live Modes)',
+                    'Dynamic Island (All Notifications + Lock Screen Music)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -638,7 +766,7 @@ class WidgetStudioScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Focus · Chained Rituals · Gym Rest · GPS Run · Auto-Sleep Check-In ("I\'m Awake / Yes") · Bill & Birthday Alerts ("Got It") · Pinned Schedules',
+                          'Focus · Chained Rituals · Gym Rest · Outdoor GPS Run · Auto-Sleep ("I\'m Still Awake" / "Good Morning · Wake Up") · Spotify-Style Lock Screen Music · Bill, Birthday & SideStore Alerts',
                           style: TextStyle(
                             color: Colors.white70,
                             fontSize: 11.5,
@@ -648,36 +776,136 @@ class WidgetStudioScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 22),
-
-                  ClayButton(
-                    label: 'Sync All 8 Widgets Now',
-                    icon: LucideIcons.refreshCw,
-                    color: p.schedule,
-                    expanded: true,
-                    onPressed: () async {
-                      await controller.widgetSync.syncToHomeWidgets(
-                        items: controller.items,
-                        completions: controller.completions,
-                        settings: controller.settings,
-                        lifeOsExtras: controller.lifeOs.buildWidgetExtras(),
-                      );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content:
-                                Text('Pushed latest v3.0 snapshot to all home widgets.'),
-                          ),
-                        );
-                      }
-                    },
-                  ),
                 ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _LockRingPreview extends StatelessWidget {
+  const _LockRingPreview({
+    required this.color,
+    required this.topValue,
+    required this.bottomLabel,
+  });
+
+  final Color color;
+  final String topValue;
+  final String bottomLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 56,
+      height: 56,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white.withValues(alpha: 0.08),
+        border: Border.all(
+          color: color.withValues(alpha: 0.85),
+          width: 3.5,
+        ),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            topValue,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              height: 1.0,
+            ),
+          ),
+          Text(
+            bottomLabel,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.65),
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LockRectPreview extends StatelessWidget {
+  const _LockRectPreview({
+    required this.accent,
+    required this.kicker,
+    required this.title,
+    required this.progress,
+    required this.footer,
+  });
+
+  final Color accent;
+  final String kicker;
+  final String title;
+  final double progress;
+  final String footer;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            kicker,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: accent,
+              fontSize: 8.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: progress.clamp(0.0, 1.0),
+              minHeight: 3.5,
+              backgroundColor: Colors.white.withValues(alpha: 0.16),
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            footer,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.68),
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

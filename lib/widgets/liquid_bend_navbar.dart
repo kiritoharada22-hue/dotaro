@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/physics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -378,11 +379,8 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                         outerPath,
                                         'o_$stageW',
                                       ),
-                                      child: BackdropFilter(
-                                        filter: ImageFilter.blur(
-                                          sigmaX: 24,
-                                          sigmaY: 24,
-                                        ),
+                                      child: _frostedLayer(
+                                        sigma: 24,
                                         child: Container(color: glassFill),
                                       ),
                                     ),
@@ -436,11 +434,8 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                 innerPath,
                                 'i_${t.toStringAsFixed(3)}_${miniT.toStringAsFixed(3)}_$stageW',
                               ),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(
-                                  sigmaX: 24,
-                                  sigmaY: 24,
-                                ),
+                              child: _frostedLayer(
+                                sigma: 24,
                                 child: Container(color: glassFillStrong),
                               ),
                             ),
@@ -527,11 +522,8 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
                                     widget.onTapQuickAdd(addCtx);
                                   },
                                   child: ClipOval(
-                                    child: BackdropFilter(
-                                      filter: ImageFilter.blur(
-                                        sigmaX: 20,
-                                        sigmaY: 20,
-                                      ),
+                                    child: _frostedLayer(
+                                      sigma: 20,
                                       child: Container(
                                         width: 36,
                                         height: 36,
@@ -571,6 +563,16 @@ class _LiquidBendCrescentNavbarState extends State<LiquidBendCrescentNavbar>
         ),
       );
       },
+    );
+  }
+
+  /// Applies real native BackdropFilter glass refraction on iOS & Android,
+  /// while skipping CanvasKit's BackdropFilter-over-HtmlElementView glitch on Web.
+  Widget _frostedLayer({required double sigma, required Widget child}) {
+    if (kIsWeb) return child;
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      child: child,
     );
   }
 

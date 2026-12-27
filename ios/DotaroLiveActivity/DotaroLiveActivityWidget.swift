@@ -114,6 +114,7 @@ struct DotaroLiveActivityWidget: Widget {
       let range = DotaroIslandTheme.interval(for: context.state)
       let countsDown = context.state.kind != "run" && context.state.kind != "sleep_active"
       let isSleepCheck = context.state.kind == "sleep_check"
+      let isSleepActive = context.state.kind == "sleep_active"
       let isAlertBanner = DotaroIslandTheme.isStaticAlertKind(context.state.kind)
 
       VStack(alignment: .leading, spacing: 10) {
@@ -168,24 +169,40 @@ struct DotaroLiveActivityWidget: Widget {
         }
 
         if isSleepCheck {
-          HStack(spacing: 8) {
+          HStack(spacing: 10) {
+            Text("Ignore to auto-track sleep")
+              .font(.system(size: 11, weight: .medium, design: .rounded))
+              .foregroundStyle(.white.opacity(0.68))
+              .lineLimit(1)
+            Spacer(minLength: 4)
             #if canImport(AppIntents)
             if #available(iOS 17.0, *) {
               Button(intent: CancelSleepCheckIntent()) {
-                Text("I'm Awake")
+                Text("I'm Still Awake")
                   .font(.system(size: 12, weight: .bold, design: .rounded))
                   .foregroundStyle(.white)
-                  .frame(maxWidth: .infinity)
+                  .padding(.horizontal, 14)
                   .padding(.vertical, 7)
-                  .background(Color.white.opacity(0.16), in: Capsule())
+                  .background(Color.white.opacity(0.18), in: Capsule())
               }
               .buttonStyle(.plain)
-
-              Button(intent: ConfirmSleepCheckIntent()) {
-                Text("Yes, Sleeping")
-                  .font(.system(size: 12, weight: .bold, design: .rounded))
+            }
+            #endif
+          }
+        } else if isSleepActive {
+          HStack(spacing: 10) {
+            Text("Counting sleep calmly")
+              .font(.system(size: 11, weight: .medium, design: .rounded))
+              .foregroundStyle(.white.opacity(0.70))
+              .lineLimit(1)
+            Spacer(minLength: 4)
+            #if canImport(AppIntents)
+            if #available(iOS 17.0, *) {
+              Button(intent: WakeUpSleepIntent()) {
+                Text("Good Morning · Wake Up")
+                  .font(.system(size: 11.5, weight: .bold, design: .rounded))
                   .foregroundStyle(.white)
-                  .frame(maxWidth: .infinity)
+                  .padding(.horizontal, 14)
                   .padding(.vertical, 7)
                   .background(accent, in: Capsule())
               }
@@ -234,6 +251,7 @@ struct DotaroLiveActivityWidget: Widget {
       let range = DotaroIslandTheme.interval(for: context.state)
       let countsDown = context.state.kind != "run" && context.state.kind != "sleep_active"
       let isSleepCheck = context.state.kind == "sleep_check"
+      let isSleepActive = context.state.kind == "sleep_active"
       let isAlertBanner = DotaroIslandTheme.isStaticAlertKind(context.state.kind)
 
       return DynamicIsland {
@@ -281,23 +299,39 @@ struct DotaroLiveActivityWidget: Widget {
               .lineLimit(1)
             if isSleepCheck {
               HStack(spacing: 8) {
+                Text("Auto-tracks if ignored")
+                  .font(.system(size: 11, weight: .medium, design: .rounded))
+                  .foregroundStyle(.white.opacity(0.65))
+                  .lineLimit(1)
+                Spacer(minLength: 4)
                 #if canImport(AppIntents)
                 if #available(iOS 17.0, *) {
                   Button(intent: CancelSleepCheckIntent()) {
-                    Text("I'm Awake")
+                    Text("I'm Still Awake")
                       .font(.system(size: 11.5, weight: .bold, design: .rounded))
                       .foregroundStyle(.white)
-                      .frame(maxWidth: .infinity)
+                      .padding(.horizontal, 12)
                       .padding(.vertical, 6)
-                      .background(Color.white.opacity(0.16), in: Capsule())
+                      .background(Color.white.opacity(0.18), in: Capsule())
                   }
                   .buttonStyle(.plain)
-
-                  Button(intent: ConfirmSleepCheckIntent()) {
-                    Text("Yes, Sleeping")
+                }
+                #endif
+              }
+            } else if isSleepActive {
+              HStack(spacing: 8) {
+                Text("Counting calmly")
+                  .font(.system(size: 11, weight: .medium, design: .rounded))
+                  .foregroundStyle(.white.opacity(0.68))
+                  .lineLimit(1)
+                Spacer(minLength: 4)
+                #if canImport(AppIntents)
+                if #available(iOS 17.0, *) {
+                  Button(intent: WakeUpSleepIntent()) {
+                    Text("Wake Up")
                       .font(.system(size: 11.5, weight: .bold, design: .rounded))
                       .foregroundStyle(.white)
-                      .frame(maxWidth: .infinity)
+                      .padding(.horizontal, 14)
                       .padding(.vertical, 6)
                       .background(accent, in: Capsule())
                   }

@@ -264,11 +264,13 @@ class LifeOsController extends ChangeNotifier {
   int get gymRestRemainingSec => _gymRestRemainingSec;
   int get gymRestTotalSec => _gymRestTotalSec;
 
-  // 3. Live GPS Morning Run + Smart Route Recommender
+  // 3. Live GPS Morning Run + Smart Auto-Pause + Smart Route Recommender
   bool _runActive = false;
   bool _runPaused = false;
-  bool _runIsDemo = false;
+  bool _runAutoPaused = false;
+  String? _gpsStatusError;
   DateTime? _runStartedAt;
+  DateTime? _lastMovementAt;
   int _runElapsedSec = 0;
   double _runDistanceMeters = 0;
   double _runElevationGain = 0;
@@ -278,8 +280,6 @@ class LifeOsController extends ChangeNotifier {
   int _lastSplitElapsedSec = 0;
   Timer? _runTickTimer;
   StreamSubscription<Position>? _gpsSub;
-  List<GpsTrackPoint> _demoTrack = const [];
-  int _demoTrackIdx = 0;
 
   // Current map center & smart route suggestions
   double _mapLat = 35.6762; // graceful Kyoto/Tokyo default until GPS fixes
@@ -292,7 +292,8 @@ class LifeOsController extends ChangeNotifier {
 
   bool get runActive => _runActive;
   bool get runPaused => _runPaused;
-  bool get runIsDemo => _runIsDemo;
+  bool get runAutoPaused => _runAutoPaused;
+  String? get gpsStatusError => _gpsStatusError;
   int get runElapsedSec => _runElapsedSec;
   double get runDistanceMeters => _runDistanceMeters;
   double get runDistanceKm => _runDistanceMeters / 1000.0;
@@ -587,6 +588,9 @@ class LifeOsController extends ChangeNotifier {
     _gpsSub = null;
     _runActive = false;
     _runPaused = false;
+    _runAutoPaused = false;
+    _gpsStatusError = null;
+    _lastMovementAt = null;
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
@@ -1546,14 +1550,59 @@ class LifeOsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> startMorningRun({bool demoMode = false}) async {
+  void clearGpsStatusError() {
+    if (_gpsStatusError == null) return;
+    _gpsStatusError = null;
+    notifyListeners();
+  }
+
+  /// Starts a REAL outdoor GPS run (zero fake demo loop or silent fallback!).
+  /// Returns `true` when GPS tracking starts cleanly, or `false` with
+  /// [gpsStatusError] explaining how to enable Location Services.
+  Future<bool> startMorningRun() async {
     _runTickTimer?.cancel();
     await _gpsSub?.cancel();
+    _gpsSub = null;
+    _gpsStatusError = null;
+
+    if (kIsWeb) {
+      _gpsStatusError =
+          'Outdoor GPS run tracking requires iPhone or Android Location Services.';
+      notifyListeners();
+      return false;
+    }
+
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        _gpsStatusError =
+            'Turn on Location Services in Settings to track your outdoor run.';
+        notifyListeners();
+        return false;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm != LocationPermission.always &&
+          perm != LocationPermission.whileInUse) {
+        _gpsStatusError =
+            'Allow Location permission in Settings so Dotaro can map your run.';
+        notifyListeners();
+        return false;
+      }
+    } catch (_) {
+      _gpsStatusError =
+          'Location Services unavailable on this device. Open Settings to enable GPS.';
+      notifyListeners();
+      return false;
+    }
 
     _runActive = true;
     _runPaused = false;
-    _runIsDemo = demoMode || kIsWeb;
+    _runAutoPaused = false;
     _runStartedAt = DateTime.now();
+    _lastMovementAt = _runStartedAt;
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
@@ -1562,59 +1611,36 @@ class LifeOsController extends ChangeNotifier {
     _lastSplitBoundaryKm = 0;
     _lastSplitElapsedSec = 0;
 
-    if (_runIsDemo) {
-      _demoTrack = _selectedGuideRoute?.points.isNotEmpty == true
-          ? _selectedGuideRoute!.points
-          : RunRouteService.buildDemoTrack(
-              startLat: _mapLat,
-              startLng: _mapLng,
-              targetKm: _selectedTargetKm,
-            );
-      _demoTrackIdx = 0;
-      if (_demoTrack.isNotEmpty) {
-        _runPoints = [_demoTrack.first];
-        _mapLat = _demoTrack.first.lat;
-        _mapLng = _demoTrack.first.lng;
-      }
-    } else {
-      await _attachRealGpsStream();
-    }
-
+    await _attachRealGpsStream();
     _syncRunDynamicIsland();
+
     _runTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!_runActive || _runPaused) return;
-      _runElapsedSec++;
-      if (_runIsDemo && _demoTrack.length >= 2) {
-        _demoTrackIdx = (_demoTrackIdx + 1) % _demoTrack.length;
-        final nextPt = _demoTrack[_demoTrackIdx];
-        _appendRunPoint(nextPt);
+      if (_prefs.runAutoPauseEnabled &&
+          _runPoints.isNotEmpty &&
+          _lastMovementAt != null) {
+        final idleSec = DateTime.now().difference(_lastMovementAt!).inSeconds;
+        if (idleSec >= 6) {
+          if (!_runAutoPaused) {
+            _runAutoPaused = true;
+            _syncRunDynamicIsland();
+            notifyListeners();
+          }
+          return;
+        }
       }
+      _runElapsedSec++;
       if (_runElapsedSec % 5 == 0) {
         _syncRunDynamicIsland();
       }
       liveTickNotifier.value++;
     });
     notifyListeners();
+    return true;
   }
 
   Future<void> _attachRealGpsStream() async {
     try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm != LocationPermission.always &&
-          perm != LocationPermission.whileInUse) {
-        // Fallback smoothly to demo trace if GPS denied
-        _runIsDemo = true;
-        _demoTrack = RunRouteService.buildDemoTrack(
-          startLat: _mapLat,
-          startLng: _mapLng,
-          targetKm: _selectedTargetKm,
-        );
-        return;
-      }
-
       final LocationSettings locSettings =
           defaultTargetPlatform == TargetPlatform.iOS
               ? AppleSettings(
@@ -1642,30 +1668,42 @@ class LifeOsController extends ChangeNotifier {
         (pos) {
           if (!_runActive || _runPaused) return;
           _hasRealGpsFix = true;
-          _appendRunPoint(
-            GpsTrackPoint(
-              lat: pos.latitude,
-              lng: pos.longitude,
-              altitude: pos.altitude,
-              timestampMs: DateTime.now().millisecondsSinceEpoch,
-            ),
+          final pt = GpsTrackPoint(
+            lat: pos.latitude,
+            lng: pos.longitude,
+            altitude: pos.altitude,
+            timestampMs: DateTime.now().millisecondsSinceEpoch,
           );
+          final movedMeters = _runPoints.isEmpty
+              ? 10.0
+              : RunRouteService.haversineMeters(
+                  _runPoints.last.lat,
+                  _runPoints.last.lng,
+                  pt.lat,
+                  pt.lng,
+                );
+          final isMoving = movedMeters >= 3.5 || pos.speed >= 0.85;
+          if (isMoving) {
+            _lastMovementAt = DateTime.now();
+            if (_runAutoPaused) {
+              _runAutoPaused = false;
+              SoundHaptics.tap();
+              _syncRunDynamicIsland();
+              notifyListeners();
+            }
+            _appendRunPoint(pt);
+          } else if (_runPoints.isEmpty) {
+            _appendRunPoint(pt);
+          }
           liveTickNotifier.value++;
         },
         onError: (_) {
-          // Gracefully keep timer alive if GPS temporarily loses signal
+          // Keep active timer running safely through brief tunnel/GPS drops
         },
       );
     } catch (_) {
-      _runIsDemo = true;
-      _demoTrack = _selectedGuideRoute?.points.isNotEmpty == true
-          ? _selectedGuideRoute!.points
-          : RunRouteService.buildDemoTrack(
-              startLat: _mapLat,
-              startLng: _mapLng,
-              targetKm: _selectedTargetKm,
-            );
-      _demoTrackIdx = 0;
+      _gpsStatusError = 'Could not start GPS stream — check Location Settings.';
+      notifyListeners();
     }
   }
 
@@ -1696,7 +1734,8 @@ class LifeOsController extends ChangeNotifier {
       );
       _lastSplitBoundaryKm = completedKm;
       _lastSplitElapsedSec = _runElapsedSec;
-      SoundHaptics.tap();
+      // Crisp 1 km audio/haptic split chime over AirPods music!
+      SoundHaptics.celebrate();
     }
   }
 
@@ -1719,6 +1758,10 @@ class LifeOsController extends ChangeNotifier {
   void toggleRunPause() {
     if (!_runActive) return;
     _runPaused = !_runPaused;
+    if (!_runPaused) {
+      _runAutoPaused = false;
+      _lastMovementAt = DateTime.now();
+    }
     _syncRunDynamicIsland();
     notifyListeners();
   }
@@ -1749,6 +1792,8 @@ class LifeOsController extends ChangeNotifier {
 
     _runActive = false;
     _runPaused = false;
+    _runAutoPaused = false;
+    _lastMovementAt = null;
     _runElapsedSec = 0;
     _runDistanceMeters = 0;
     _runElevationGain = 0;
@@ -1765,7 +1810,7 @@ class LifeOsController extends ChangeNotifier {
       distanceKm: runDistanceKm,
       paceLabel: RunRouteService.formatPace(runCurrentPaceMinPerKm),
       startedAt: _runStartedAt ?? DateTime.now(),
-      isPaused: _runPaused,
+      isPaused: _runPaused || _runAutoPaused,
       elapsedSeconds: _runElapsedSec,
     );
   }
@@ -1891,6 +1936,25 @@ class LifeOsController extends ChangeNotifier {
   void dismissAutoWakeBanner() {
     _recentAutoWakeEntry = null;
     notifyListeners();
+  }
+
+  Future<void> adjustRecentAutoWakeMinutes(int deltaMinutes) async {
+    final entry = _recentAutoWakeEntry;
+    if (entry == null) return;
+    final nextHours = double.parse(
+      (entry.hours + (deltaMinutes / 60.0)).clamp(0.25, 16.0).toStringAsFixed(2),
+    );
+    final updated = entry.copyWith(
+      hours: nextHours,
+      wokeUpAt: entry.wokeUpAt?.add(Duration(minutes: deltaMinutes)),
+    );
+    _recentAutoWakeEntry = updated;
+    _sleepLogs = _sleepLogs
+        .map((s) => s.dateKey == entry.dateKey ? updated : s)
+        .toList();
+    SoundHaptics.tap();
+    notifyListeners();
+    await _persist();
   }
 
   Future<void> rateRecentAutoWake(int quality) async {
@@ -2042,7 +2106,7 @@ class LifeOsController extends ChangeNotifier {
         autoDetected: autoDetected,
       );
       _sleepLogs = [..._sleepLogs.where((e) => e.dateKey != tk), entry];
-      if (autoDetected) _recentAutoWakeEntry = entry;
+      _recentAutoWakeEntry = entry;
       awardClay(12);
     } else {
       final rec = CustomTrackerSession(
@@ -2598,6 +2662,15 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> markSideStoreRefreshedNow() async {
+    await updatePrefs(
+      _prefs.copyWith(
+        sideStoreReminderEnabled: true,
+        sideStoreRefreshedAt: DateTime.now(),
+      ),
+    );
+  }
+
   Future<void> markWeeklyReviewDone() async {
     awardClay(30);
     await updatePrefs(_prefs.copyWith(lastWeeklyReviewDateKey: todayKey));
@@ -2872,6 +2945,31 @@ class LifeOsController extends ChangeNotifier {
       }
     }
 
+    // 8. Optional SideStore 6-Day Auto-Refresh Reminder (iOS Sideloading)
+    if (_prefs.sideStoreReminderEnabled) {
+      final anchor = _prefs.sideStoreRefreshedAt ?? now;
+      final day6 = DateTime(anchor.year, anchor.month, anchor.day, 10, 0)
+          .add(const Duration(days: 6));
+      final fire = day6.isAfter(now)
+          ? day6
+          : DateTime(now.year, now.month, now.day, 10, 0)
+              .add(const Duration(days: 1));
+      final id = 'life_sidestore_${RepeatEngine.dateKey(fire)}';
+      out.add(
+        PlannedReminder(
+          id: id,
+          itemId: 'today:flow',
+          notificationId: NotificationService.stableIdFor(id),
+          fireAt: fire,
+          kind: 'sidestore',
+          title: 'Refresh Dotaro in SideStore Today',
+          body:
+              'Day 6 of 7 — tap Refresh in SideStore to keep widgets & Dynamic Island active.',
+          urgent: true,
+        ),
+      );
+    }
+
     return out;
   }
 
@@ -2902,6 +3000,9 @@ class LifeOsController extends ChangeNotifier {
     final sleepAction = actions['sleepCheckAction'] as String?;
     if (sleepAction == 'cancelled') {
       await cancelActiveIdleSession();
+      changed = true;
+    } else if (sleepAction == 'wake_up') {
+      await finishActiveIdleSession(autoDetected: false);
       changed = true;
     } else if (sleepAction == 'confirmed') {
       await confirmActiveIdleSession();

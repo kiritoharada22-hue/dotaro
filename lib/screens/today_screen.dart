@@ -1280,34 +1280,6 @@ class _TodayScreenState extends State<TodayScreen> {
                   ),
                 ),
               ),
-              const Spacer(),
-              if (settings.showSampleBanner && ctrl.items.isNotEmpty)
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () async {
-                    await ctrl.clearSampleDataAndStartFresh();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Cleared sample items — fresh canvas ready.'),
-                        ),
-                      );
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      'Clear sample data',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: p.deadline,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
-                ),
             ],
           ),
         ],

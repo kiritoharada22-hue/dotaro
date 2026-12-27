@@ -21,6 +21,7 @@ import 'screens/plan_world_screen.dart';
 import 'screens/today_world_screen.dart';
 import 'screens/vault_world_screen.dart';
 import 'services/clay_shader_loader.dart';
+import 'services/focus_audio_service.dart';
 import 'services/run_route_service.dart';
 import 'services/sound_haptics.dart';
 import 'services/widget_sync_service.dart';
@@ -247,7 +248,7 @@ class _ResponsivePreviewHostState extends State<_ResponsivePreviewHost> {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      'Dotaro v3.0',
+                      'Dotaro v3.1',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(width: 6),
@@ -602,6 +603,7 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                       widget.controller.focusTickNotifier,
                       los,
                       los.liveTickNotifier,
+                      FocusAudioService.instance,
                     ]),
                     builder: (context, _) {
                       final activeSub = los.activeSubtabFor(activeWorld);
@@ -619,11 +621,14 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                           !(activeWorld == DotaroWorld.focus && activeSub == 'Rituals');
                       final showFocus = widget.controller.focusHasActiveSession &&
                           !(activeWorld == DotaroWorld.focus && activeSub == 'Timer');
+                      final showMusic = FocusAudioService.instance.hasActiveSession &&
+                          !(activeWorld == DotaroWorld.focus && activeSub == 'Audio');
                       if (!showIdle &&
                           !showRun &&
                           !showGymRest &&
                           !showRitual &&
-                          !showFocus) {
+                          !showFocus &&
+                          !showMusic) {
                         return const SizedBox.shrink();
                       }
                       return Positioned(
@@ -639,6 +644,8 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                               showRun: showRun,
                               showGymRest: showGymRest,
                               showRitual: showRitual,
+                              showFocus: showFocus,
+                              showMusic: showMusic,
                             ),
                           ),
                         ),
@@ -698,6 +705,8 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     this.showRun = true,
     this.showGymRest = true,
     this.showRitual = true,
+    this.showFocus = true,
+    this.showMusic = true,
   });
 
   final TempoController controller;
@@ -705,6 +714,8 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
   final bool showRun;
   final bool showGymRest;
   final bool showRitual;
+  final bool showFocus;
+  final bool showMusic;
 
   String _fmt(int secs) {
     final m = (secs ~/ 60).toString().padLeft(2, '0');
@@ -892,75 +903,186 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     }
 
     // Priority 4: Focus Pomodoro Sprint
-    final accent = controller.focusIsBreak ? p.routine : p.deadline;
-    final linked = controller.focusLinkedItem;
-    final rem = controller.focusRemainingSeconds;
-    final running = controller.focusRunning;
+    if (showFocus && controller.focusHasActiveSession) {
+      final accent = controller.focusIsBreak ? p.routine : p.deadline;
+      final linked = controller.focusLinkedItem;
+      final rem = controller.focusRemainingSeconds;
+      final running = controller.focusRunning;
 
-    return ClayCard(
-      borderRadius: 24,
-      surfaceColor: controller.focusIsBreak ? p.routineCard : p.deadlineCard,
-      accentColor: accent,
-      elevation: 0.9,
-      padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
-      onTap: () => los.navigateTo(DotaroWorld.focus, subtab: 'Timer'),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: running ? accent : p.textMuted,
-              shape: BoxShape.circle,
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: controller.focusIsBreak ? p.routineCard : p.deadlineCard,
+        accentColor: accent,
+        elevation: 0.9,
+        padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+        onTap: () => los.navigateTo(DotaroWorld.focus, subtab: 'Timer'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: running ? accent : p.textMuted,
+                shape: BoxShape.circle,
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            _fmt(rem),
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: accent,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-          ),
-          if (linked != null) ...[
             const SizedBox(width: 8),
+            Text(
+              _fmt(rem),
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: accent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
+            if (linked != null) ...[
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 115),
+                child: Text(
+                  linked.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+            const SizedBox(width: 6),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: running ? 'Pause focus' : 'Resume focus',
+              onPressed: () {
+                SoundHaptics.tap();
+                controller.toggleFocusStartPause();
+              },
+              icon: Icon(
+                running ? LucideIcons.pause : LucideIcons.play,
+                size: 16,
+                color: accent,
+              ),
+            ),
+            if (!running)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Dismiss paused timer',
+                onPressed: () {
+                  SoundHaptics.tap();
+                  controller.dismissFocusTimer();
+                },
+                icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
+              ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 5: In-App Spotify-Style Persistent Now Playing Mini-Pill
+    // Only floats while actively playing or buffering (plus 1-tap stop/dismiss!)
+    final audio = FocusAudioService.instance;
+    if (showMusic && (audio.isPlaying || audio.isBuffering)) {
+      final art = audio.activeArtworkUrl;
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: p.claySurface,
+        accentColor: p.schedule,
+        elevation: 0.95,
+        padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+        onTap: () => los.navigateTo(DotaroWorld.focus, subtab: 'Audio'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                width: 28,
+                height: 28,
+                color: p.schedule.withValues(alpha: p.isDark ? 0.25 : 0.14),
+                child: (art != null && art.isNotEmpty)
+                    ? Image.network(
+                        art,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Icon(
+                          LucideIcons.music,
+                          size: 14,
+                          color: p.schedule,
+                        ),
+                      )
+                    : Icon(LucideIcons.music, size: 14, color: p.schedule),
+              ),
+            ),
+            const SizedBox(width: 9),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 115),
-              child: Text(
-                linked.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
+              constraints: const BoxConstraints(maxWidth: 136),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    audio.activeTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  Text(
+                    audio.activeArtist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(fontSize: 10),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 2),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: audio.isPlaying ? 'Pause music' : 'Resume music',
+              onPressed: () {
+                SoundHaptics.tap();
+                audio.togglePlayPause();
+              },
+              icon: Icon(
+                audio.isPlaying ? LucideIcons.pause : LucideIcons.play,
+                size: 15,
+                color: p.schedule,
+              ),
+            ),
+            if (audio.hasQueue)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Next track',
+                onPressed: () {
+                  SoundHaptics.tap();
+                  audio.skipNext();
+                },
+                icon: Icon(
+                  LucideIcons.skipForward,
+                  size: 14,
+                  color: p.textSecondary,
+                ),
+              ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Stop audio',
+              onPressed: () {
+                SoundHaptics.tap();
+                audio.stop();
+              },
+              icon: Icon(
+                LucideIcons.x,
+                size: 14,
+                color: p.textMuted,
               ),
             ),
           ],
-          const SizedBox(width: 6),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: running ? 'Pause focus' : 'Resume focus',
-            onPressed: () {
-              SoundHaptics.tap();
-              controller.toggleFocusStartPause();
-            },
-            icon: Icon(
-              running ? LucideIcons.pause : LucideIcons.play,
-              size: 16,
-              color: accent,
-            ),
-          ),
-          if (!running)
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: 'Dismiss paused timer',
-              onPressed: () {
-                SoundHaptics.tap();
-                controller.dismissFocusTimer();
-              },
-              icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
-            ),
-        ],
-      ),
-    );
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 }

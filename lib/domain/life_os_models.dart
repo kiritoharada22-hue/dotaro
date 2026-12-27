@@ -1876,6 +1876,9 @@ class LifeOsPreferences {
     this.showGlanceStrip = true,
     this.dynamicIslandForAllAlerts = true,
     this.hydrationRemindersEnabled = true,
+    this.runAutoPauseEnabled = true,
+    this.sideStoreReminderEnabled = false,
+    this.sideStoreRefreshedAt,
     this.useLbs = false,
     this.dailyWaterGoalMl = 2200,
     this.dailyProteinGoalG = 130,
@@ -1892,6 +1895,9 @@ class LifeOsPreferences {
   final bool showGlanceStrip;
   final bool dynamicIslandForAllAlerts;
   final bool hydrationRemindersEnabled;
+  final bool runAutoPauseEnabled;
+  final bool sideStoreReminderEnabled;
+  final DateTime? sideStoreRefreshedAt;
   final bool useLbs;
   final int dailyWaterGoalMl;
   final int dailyProteinGoalG;
@@ -1908,6 +1914,9 @@ class LifeOsPreferences {
     bool? showGlanceStrip,
     bool? dynamicIslandForAllAlerts,
     bool? hydrationRemindersEnabled,
+    bool? runAutoPauseEnabled,
+    bool? sideStoreReminderEnabled,
+    DateTime? sideStoreRefreshedAt,
     bool? useLbs,
     int? dailyWaterGoalMl,
     int? dailyProteinGoalG,
@@ -1927,6 +1936,10 @@ class LifeOsPreferences {
             dynamicIslandForAllAlerts ?? this.dynamicIslandForAllAlerts,
         hydrationRemindersEnabled:
             hydrationRemindersEnabled ?? this.hydrationRemindersEnabled,
+        runAutoPauseEnabled: runAutoPauseEnabled ?? this.runAutoPauseEnabled,
+        sideStoreReminderEnabled:
+            sideStoreReminderEnabled ?? this.sideStoreReminderEnabled,
+        sideStoreRefreshedAt: sideStoreRefreshedAt ?? this.sideStoreRefreshedAt,
         useLbs: useLbs ?? this.useLbs,
         dailyWaterGoalMl: dailyWaterGoalMl ?? this.dailyWaterGoalMl,
         dailyProteinGoalG: dailyProteinGoalG ?? this.dailyProteinGoalG,
@@ -1945,6 +1958,9 @@ class LifeOsPreferences {
         'showGlanceStrip': showGlanceStrip,
         'dynamicIslandForAllAlerts': dynamicIslandForAllAlerts,
         'hydrationRemindersEnabled': hydrationRemindersEnabled,
+        'runAutoPauseEnabled': runAutoPauseEnabled,
+        'sideStoreReminderEnabled': sideStoreReminderEnabled,
+        'sideStoreRefreshedAt': sideStoreRefreshedAt?.toIso8601String(),
         'useLbs': useLbs,
         'dailyWaterGoalMl': dailyWaterGoalMl,
         'dailyProteinGoalG': dailyProteinGoalG,
@@ -1965,6 +1981,12 @@ class LifeOsPreferences {
             j['dynamicIslandForAllAlerts'] as bool? ?? true,
         hydrationRemindersEnabled:
             j['hydrationRemindersEnabled'] as bool? ?? true,
+        runAutoPauseEnabled: j['runAutoPauseEnabled'] as bool? ?? true,
+        sideStoreReminderEnabled:
+            j['sideStoreReminderEnabled'] as bool? ?? false,
+        sideStoreRefreshedAt: j['sideStoreRefreshedAt'] != null
+            ? DateTime.tryParse(j['sideStoreRefreshedAt'] as String)
+            : null,
         useLbs: j['useLbs'] as bool? ?? false,
         dailyWaterGoalMl: (j['dailyWaterGoalMl'] as num?)?.toInt() ?? 2200,
         dailyProteinGoalG: (j['dailyProteinGoalG'] as num?)?.toInt() ?? 130,

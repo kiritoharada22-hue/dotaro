@@ -74,14 +74,18 @@ class _FocusTimerTab extends StatelessWidget {
           child: ListenableBuilder(
             listenable: audio,
             builder: (context, _) {
-              final radioName =
-                  audio.isPlaying ? audio.activeStation?.name : null;
+              final activeAudioTitle = audio.hasActiveSession
+                  ? (audio.activeStation?.name ??
+                      (audio.activeTitle.isNotEmpty
+                          ? audio.activeTitle
+                          : null))
+                  : null;
               final ambient = controller.focusSoundscape;
-              final statusLabel = radioName != null
-                  ? 'Playing · $radioName'
+              final statusLabel = activeAudioTitle != null
+                  ? 'Playing · $activeAudioTitle'
                   : (ambient != FocusSoundscape.off
                       ? 'Ambient · ${ambient.label}'
-                      : 'Song Player · 24/7 Radio · Links');
+                      : 'Songs · 24/7 Radio · Links');
               return ClayCard(
                 borderRadius: 20,
                 elevation: 0.45,
@@ -96,7 +100,8 @@ class _FocusTimerTab extends StatelessWidget {
                     Icon(
                       LucideIcons.music,
                       size: 15,
-                      color: radioName != null || ambient != FocusSoundscape.off
+                      color: activeAudioTitle != null ||
+                              ambient != FocusSoundscape.off
                           ? p.routine
                           : p.schedule,
                     ),
@@ -164,68 +169,60 @@ class _FocusAudioStudioTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     final los = controller.lifeOs;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-          child: ClayCard(
-            borderRadius: 22,
-            elevation: 0.45,
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(LucideIcons.slidersHorizontal,
-                        size: 14, color: p.schedule),
-                    const SizedBox(width: 7),
-                    Text(
-                      'Ambient Intensity Mixer',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                _MixerRow(
-                  label: 'Soft Rain',
-                  value: los.mixerRain,
-                  color: const Color(0xFF249BB3),
-                  onChanged: (v) {
-                    los.setMixerLevels(rain: v);
-                    _syncMixerToController();
-                  },
-                ),
-                _MixerRow(
-                  label: 'Warm Brown',
-                  value: los.mixerBrown,
-                  color: p.warning,
-                  onChanged: (v) {
-                    los.setMixerLevels(brown: v);
-                    _syncMixerToController();
-                  },
-                ),
-                _MixerRow(
-                  label: 'Ceramic Drone',
-                  value: los.mixerDrone,
-                  color: p.schedule,
-                  onChanged: (v) {
-                    los.setMixerLevels(drone: v);
-                    _syncMixerToController();
-                  },
-                ),
-              ],
-            ),
+    final mixerCard = ClayCard(
+      borderRadius: 22,
+      elevation: 0.45,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.slidersHorizontal,
+                  size: 14, color: p.schedule),
+              const SizedBox(width: 7),
+              Text(
+                'Ambient Intensity Mixer',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ],
           ),
-        ),
-        Expanded(
-          child: FocusScreen(
-            controller: controller,
-            embeddedInShell: true,
-            audioOnly: true,
+          const SizedBox(height: 4),
+          _MixerRow(
+            label: 'Soft Rain',
+            value: los.mixerRain,
+            color: const Color(0xFF249BB3),
+            onChanged: (v) {
+              los.setMixerLevels(rain: v);
+              _syncMixerToController();
+            },
           ),
-        ),
-      ],
+          _MixerRow(
+            label: 'Warm Brown',
+            value: los.mixerBrown,
+            color: p.warning,
+            onChanged: (v) {
+              los.setMixerLevels(brown: v);
+              _syncMixerToController();
+            },
+          ),
+          _MixerRow(
+            label: 'Ceramic Drone',
+            value: los.mixerDrone,
+            color: p.schedule,
+            onChanged: (v) {
+              los.setMixerLevels(drone: v);
+              _syncMixerToController();
+            },
+          ),
+        ],
+      ),
+    );
+    return FocusScreen(
+      controller: controller,
+      embeddedInShell: true,
+      audioOnly: true,
+      audioHeader: mixerCard,
     );
   }
 }

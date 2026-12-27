@@ -739,7 +739,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _SettingsSectionTitle(
                     icon: LucideIcons.sparkles,
                     color: p.routine,
-                    title: 'Dotaro v3.0 Life OS',
+                    title: 'Dotaro v3.1 Life OS',
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(
@@ -786,30 +786,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       lp.copyWith(hydrationRemindersEnabled: v),
                     ),
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: ClayChip(
-                      label: 'Preview Dynamic Island Alert',
-                      icon: LucideIcons.bellRing,
-                      selected: false,
-                      color: p.deadline,
-                      onTap: () async {
-                        final sent = await ctrl.previewDynamicIslandAlert();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                sent
-                                    ? 'Sent live alert to iPhone Dynamic Island!'
-                                    : 'Dynamic Island alerts activate on iOS 16.2+ iPhone.',
-                              ),
-                            ),
-                          );
-                        }
-                      },
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('SideStore 6-Day Refresh Reminder'),
+                    subtitle: Text(
+                      lp.sideStoreReminderEnabled
+                          ? (lp.sideStoreRefreshedAt != null
+                              ? 'Last refreshed ${DateFormat('d MMM').format(lp.sideStoreRefreshedAt!)} · alerts on Day 6'
+                              : 'Active · gentle Dynamic Island reminder on Day 6')
+                          : 'Never let your iPhone sideload expire',
+                    ),
+                    value: lp.sideStoreReminderEnabled,
+                    onChanged: (v) => los.updatePrefs(
+                      lp.copyWith(
+                        sideStoreReminderEnabled: v,
+                        sideStoreRefreshedAt:
+                            v ? (lp.sideStoreRefreshedAt ?? DateTime.now()) : null,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  if (lp.sideStoreReminderEnabled)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: ClayChip(
+                          label: 'Just Refreshed Today',
+                          icon: LucideIcons.refreshCw,
+                          selected: false,
+                          color: p.routine,
+                          onTap: () async {
+                            await los.markSideStoreRefreshedNow();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'SideStore timer reset — next reminder in 6 days.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 4),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Use Pounds (lb) in Gym Studio'),
@@ -831,25 +852,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? 'PIN active · protect Journal & Money spaces'
                           : 'Optional offline PIN for private tabs',
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasPin)
-                          TextButton(
-                            onPressed: () => los.updatePrefs(
-                              lp.copyWith(
-                                clearPinCode: true,
-                                lockJournal: false,
-                                lockMoney: false,
-                              ),
-                            ),
-                            child: const Text('Clear'),
-                          ),
-                        TextButton(
-                          onPressed: _setCeramicPin,
-                          child: Text(hasPin ? 'Change' : 'Set PIN'),
-                        ),
-                      ],
+                    trailing: TextButton(
+                      onPressed: _setCeramicPin,
+                      child: Text(hasPin ? 'Manage PIN' : 'Set PIN'),
                     ),
                   ),
                   if (hasPin) ...[
@@ -1216,6 +1221,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Center(
+          child: Text(
+            'Dotaro v3.1 · Calm Life OS',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: p.textMuted,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                ),
           ),
         ),
       ],

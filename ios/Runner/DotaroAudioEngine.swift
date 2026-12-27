@@ -1,18 +1,21 @@
 import AVFoundation
 import Foundation
 import MediaPlayer
+import UIKit
 
-/// Native iOS Focus Audio Engine:
+/// Native iOS Focus & Music Audio Engine:
 /// 1. Offline generative Ambient soundscapes (`rain`, `brown`, `drone`) via
-///    `AVAudioEngine` + `AVAudioSourceNode` using explicit safe PCM format (zero 0Hz/0ch crashes).
-/// 2. 24/7 Commercial-Free Focus Radio & Direct Stream / Local File player via
-///    `AVPlayer` + `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` (real Lock Screen & AirPods controls!).
-/// 3. Full `AVAudioSession` interruption (phone calls) & route-change (AirPods unplug) recovery
-///    plus real asynchronous playback/error state callbacks back to Flutter.
+///    `AVAudioEngine` + `AVAudioSourceNode` (safe explicit PCM format, mixes cleanly underneath music).
+/// 2. Full Spotify-Style Lock Screen & Dynamic Island Media Player via `AVPlayer` +
+///    primary `.playback` `AVAudioSession` + `MPNowPlayingInfoCenter` (real album cover artwork,
+///    duration, live scrubber elapsed time) + `MPRemoteCommandCenter` (Play/Pause/Next/Prev/Seek).
+/// 3. Full interruption (phone call) & route-change (AirPods unplug) handling + auto-advance on track end.
 final class DotaroAudioEngine {
   static let shared = DotaroAudioEngine()
 
   var onStreamStateChanged: ((String) -> Void)?
+  var onRemoteCommand: ((String) -> Void)?
+  var onPositionUpdate: ((Double, Double) -> Void)?
 
   private var audioEngine: AVAudioEngine?
   private var sourceNode: AVAudioSourceNode?
@@ -22,9 +25,17 @@ final class DotaroAudioEngine {
   private var streamPlayer: AVPlayer?
   private var itemStatusObservation: NSKeyValueObservation?
   private var timeControlObservation: NSKeyValueObservation?
+  private var endObserver: NSObjectProtocol?
+  private var timeObserverToken: Any?
+  private var artworkTask: URLSessionDataTask?
   private var streamVolume: Float = 0.72
   private var currentStreamTitle: String = "Dotaro Radio"
+  private var currentStreamArtist: String = "Dotaro Focus Studio"
+  private var currentStreamDuration: Double = 0.0
   private var currentStreamIsLive: Bool = true
+  private var currentArtwork: MPMediaItemArtwork?
+  private var currentHasQueue: Bool = false
+  private var currentArtworkUrl: String?
   private var wasAmbientRunningBeforeInterrupt: Bool = false
   private var wasStreamPlayingBeforeInterrupt: Bool = false
   private var observersRegistered: Bool = false
@@ -63,20 +74,15 @@ final class DotaroAudioEngine {
     let cc = MPRemoteCommandCenter.shared()
     cc.playCommand.isEnabled = true
     cc.playCommand.addTarget { [weak self] _ in
-      guard let self = self, let player = self.streamPlayer else { return .commandFailed }
-      self.configureAudioSession()
-      player.play()
-      self.updateNowPlaying(rate: 1.0)
-      self.onStreamStateChanged?("playing")
+      guard let self = self, self.streamPlayer != nil else { return .commandFailed }
+      self.resumeStream()
       return .success
     }
 
     cc.pauseCommand.isEnabled = true
     cc.pauseCommand.addTarget { [weak self] _ in
-      guard let self = self, let player = self.streamPlayer else { return .commandFailed }
-      player.pause()
-      self.updateNowPlaying(rate: 0.0)
-      self.onStreamStateChanged?("paused")
+      guard let self = self, self.streamPlayer != nil else { return .commandFailed }
+      self.pauseStream()
       return .success
     }
 
@@ -84,14 +90,9 @@ final class DotaroAudioEngine {
     cc.togglePlayPauseCommand.addTarget { [weak self] _ in
       guard let self = self, let player = self.streamPlayer else { return .commandFailed }
       if player.timeControlStatus == .playing {
-        player.pause()
-        self.updateNowPlaying(rate: 0.0)
-        self.onStreamStateChanged?("paused")
+        self.pauseStream()
       } else {
-        self.configureAudioSession()
-        player.play()
-        self.updateNowPlaying(rate: 1.0)
-        self.onStreamStateChanged?("playing")
+        self.resumeStream()
       }
       return .success
     }
@@ -100,6 +101,30 @@ final class DotaroAudioEngine {
     cc.stopCommand.addTarget { [weak self] _ in
       self?.stopStream()
       self?.onStreamStateChanged?("paused")
+      return .success
+    }
+
+    cc.nextTrackCommand.isEnabled = true
+    cc.nextTrackCommand.addTarget { [weak self] _ in
+      guard let self = self else { return .commandFailed }
+      self.onRemoteCommand?("next")
+      return .success
+    }
+
+    cc.previousTrackCommand.isEnabled = true
+    cc.previousTrackCommand.addTarget { [weak self] _ in
+      guard let self = self else { return .commandFailed }
+      self.onRemoteCommand?("previous")
+      return .success
+    }
+
+    cc.changePlaybackPositionCommand.isEnabled = true
+    cc.changePlaybackPositionCommand.addTarget { [weak self] event in
+      guard let self = self,
+            let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+        return .commandFailed
+      }
+      self.seekStream(seconds: posEvent.positionTime)
       return .success
     }
   }
@@ -123,7 +148,7 @@ final class DotaroAudioEngine {
       let rawOpts = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
       let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
       if opts.contains(.shouldResume) {
-        configureAudioSession()
+        configureAudioSession(primaryMusic: wasStreamPlayingBeforeInterrupt)
         if wasAmbientRunningBeforeInterrupt, let mode = activeAmbientMode {
           startAmbient(mode: mode, volume: Double(ambientVolume))
         }
@@ -145,22 +170,27 @@ final class DotaroAudioEngine {
       return
     }
     if reason == .oldDeviceUnavailable {
-      // Headphones / AirPods unplugged: pause active radio cleanly per Apple HIG
       if let player = streamPlayer, player.timeControlStatus == .playing {
-        player.pause()
-        updateNowPlaying(rate: 0.0)
-        onStreamStateChanged?("paused")
+        pauseStream()
       }
     }
   }
 
-  private func configureAudioSession() {
+  /// Primary `.playback` (no `.mixWithOthers`) is REQUIRED by iOS to show the
+  /// full Spotify-style Lock Screen Media Card + Dynamic Island Now Playing pill!
+  /// When only offline Ambient is active (no music), `.mixWithOthers` lets Rain/Drone
+  /// blend cleanly underneath external apps.
+  private func configureAudioSession(primaryMusic: Bool) {
     do {
       let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+      if primaryMusic {
+        try session.setCategory(.playback, mode: .default, options: [])
+      } else {
+        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+      }
       try session.setActive(true)
     } catch {
-      // Keep non-fatal on simulator / restricted session
+      // Non-fatal on simulator / restricted audio route
     }
   }
 
@@ -177,13 +207,11 @@ final class DotaroAudioEngine {
       return
     }
     stopAmbient()
-    configureAudioSession()
+    configureAudioSession(primaryMusic: streamPlayer != nil)
 
     let engine = AVAudioEngine()
     let hwFormat = engine.outputNode.outputFormat(forBus: 0)
     let sampleRate = hwFormat.sampleRate > 8000 ? hwFormat.sampleRate : 44100.0
-    // Explicit valid stereo float format prevents ObjC NSException crashes when
-    // Bluetooth/AirPods briefly report 0 channels or 0 Hz during route handoff!
     guard let safeFormat = AVAudioFormat(
       standardFormatWithSampleRate: sampleRate,
       channels: 2
@@ -221,7 +249,6 @@ final class DotaroAudioEngine {
           self.noiseState = (self.noiseState + 0.02 * white) / 1.02
           sample = Float(max(-1.0, min(1.0, self.noiseState * 3.0)))
         } else {
-          // Soft pink-filtered rain texture
           let white = self.nextRandom()
           self.noiseState = 0.86 * self.noiseState + 0.14 * white
           sample = Float(max(-1.0, min(1.0, self.noiseState * 1.15)))
@@ -266,19 +293,100 @@ final class DotaroAudioEngine {
     activeAmbientMode = nil
   }
 
+  private func currentElapsedSeconds() -> Double {
+    guard let player = streamPlayer else { return 0.0 }
+    let sec = CMTimeGetSeconds(player.currentTime())
+    return sec.isFinite && sec > 0 ? sec : 0.0
+  }
+
+  private func resolvedDurationSeconds() -> Double {
+    if let item = streamPlayer?.currentItem {
+      let d = CMTimeGetSeconds(item.duration)
+      if d.isFinite && d > 1.0 {
+        return d
+      }
+    }
+    return currentStreamDuration > 1.0 ? currentStreamDuration : 0.0
+  }
+
   private func updateNowPlaying(rate: Double) {
+    let duration = resolvedDurationSeconds()
+    let elapsed = currentElapsedSeconds()
+    let isLive = currentStreamIsLive && duration <= 1.0
+
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: currentStreamTitle,
-      MPMediaItemPropertyArtist: "Dotaro Focus Studio",
-      MPNowPlayingInfoPropertyIsLiveStream: currentStreamIsLive
+      MPMediaItemPropertyArtist: currentStreamArtist,
+      MPNowPlayingInfoPropertyIsLiveStream: isLive,
+      MPNowPlayingInfoPropertyPlaybackRate: rate
     ]
-    info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+    if !isLive && duration > 1.0 {
+      info[MPMediaItemPropertyPlaybackDuration] = duration
+      info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+    }
+    if let art = currentArtwork {
+      info[MPMediaItemPropertyArtwork] = art
+    }
+
+    let cc = MPRemoteCommandCenter.shared()
+    cc.nextTrackCommand.isEnabled = currentHasQueue
+    cc.previousTrackCommand.isEnabled = currentHasQueue
+    cc.changePlaybackPositionCommand.isEnabled = !isLive && duration > 1.0
+
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
-  func playStream(urlString: String, title: String, volume: Double) -> Bool {
-    configureAudioSession()
+  private func loadArtworkAsync(urlString: String?) {
+    artworkTask?.cancel()
+    artworkTask = nil
+    currentArtwork = nil
+    currentArtworkUrl = urlString
+
+    // Crisp fallback Dotaro app icon artwork so Lock Screen card ALWAYS looks rich
+    if let appIcon = UIImage(named: "AppIcon") {
+      currentArtwork = MPMediaItemArtwork(boundsSize: appIcon.size) { _ in appIcon }
+    }
+
+    guard let raw = urlString, !raw.isEmpty, let url = URL(string: raw) else {
+      updateNowPlaying(rate: streamPlayer?.timeControlStatus == .playing ? 1.0 : 0.0)
+      return
+    }
+
+    let expectedUrl = raw
+    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+      guard let self = self,
+            self.currentArtworkUrl == expectedUrl,
+            let bytes = data,
+            let image = UIImage(data: bytes) else {
+        return
+      }
+      DispatchQueue.main.async {
+        guard self.currentArtworkUrl == expectedUrl else { return }
+        self.currentArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        let rate = self.streamPlayer?.timeControlStatus == .playing ? 1.0 : 0.0
+        self.updateNowPlaying(rate: rate)
+      }
+    }
+    artworkTask = task
+    task.resume()
+  }
+
+  func playStream(
+    urlString: String,
+    title: String,
+    artist: String,
+    artworkUrl: String?,
+    durationSeconds: Double,
+    hasQueue: Bool,
+    volume: Double
+  ) -> Bool {
     stopStream()
+    configureAudioSession(primaryMusic: true)
+    // Restart offline ambient cleanly if it was playing so it stays synced in the primary session
+    if let mode = activeAmbientMode {
+      startAmbient(mode: mode, volume: Double(ambientVolume))
+    }
+
     streamVolume = Float(max(0.0, min(1.0, volume)))
 
     let url: URL?
@@ -292,8 +400,11 @@ final class DotaroAudioEngine {
       return false
     }
 
-    currentStreamTitle = title
-    currentStreamIsLive = !mediaUrl.isFileURL
+    currentStreamTitle = title.isEmpty ? "Dotaro Audio" : title
+    currentStreamArtist = artist.isEmpty ? "Dotaro Focus Studio" : artist
+    currentStreamDuration = max(0.0, durationSeconds)
+    currentStreamIsLive = !mediaUrl.isFileURL && durationSeconds <= 1.0
+    currentHasQueue = hasQueue
 
     let item = AVPlayerItem(url: mediaUrl)
     let player = AVPlayer(playerItem: item)
@@ -304,6 +415,9 @@ final class DotaroAudioEngine {
       if observed.status == .failed {
         self.updateNowPlaying(rate: 0.0)
         self.onStreamStateChanged?("error")
+      } else if observed.status == .readyToPlay {
+        let rate = self.streamPlayer?.timeControlStatus == .playing ? 1.0 : 0.0
+        self.updateNowPlaying(rate: rate)
       }
     }
 
@@ -318,16 +432,66 @@ final class DotaroAudioEngine {
       case .paused:
         if observed.currentItem?.status == .failed {
           self.onStreamStateChanged?("error")
+        } else {
+          self.updateNowPlaying(rate: 0.0)
         }
       @unknown default:
         break
       }
     }
 
-    player.play()
+    endObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemDidPlayToEndTime,
+      object: item,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self = self else { return }
+      self.updateNowPlaying(rate: 0.0)
+      self.onStreamStateChanged?("ended")
+    }
+
+    let interval = CMTime(seconds: 1.0, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
+    timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
+      guard let self = self, let p = self.streamPlayer else { return }
+      let elapsed = self.currentElapsedSeconds()
+      let dur = self.resolvedDurationSeconds()
+      if p.timeControlStatus == .playing {
+        self.updateNowPlaying(rate: 1.0)
+      }
+      self.onPositionUpdate?(elapsed, dur)
+    }
+
     streamPlayer = player
+    loadArtworkAsync(urlString: artworkUrl)
+    player.play()
     updateNowPlaying(rate: 1.0)
     return true
+  }
+
+  func pauseStream() {
+    streamPlayer?.pause()
+    updateNowPlaying(rate: 0.0)
+    onStreamStateChanged?("paused")
+  }
+
+  func resumeStream() {
+    guard let player = streamPlayer else { return }
+    configureAudioSession(primaryMusic: true)
+    player.play()
+    updateNowPlaying(rate: 1.0)
+    onStreamStateChanged?("playing")
+  }
+
+  func seekStream(seconds: Double) {
+    guard let player = streamPlayer else { return }
+    let clamped = max(0.0, seconds)
+    let cm = CMTime(seconds: clamped, preferredTimescale: 600)
+    player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+      guard let self = self else { return }
+      let rate = player.timeControlStatus == .playing ? 1.0 : 0.0
+      self.updateNowPlaying(rate: rate)
+      self.onPositionUpdate?(clamped, self.resolvedDurationSeconds())
+    }
   }
 
   func setStreamVolume(_ volume: Double) {
@@ -336,6 +500,18 @@ final class DotaroAudioEngine {
   }
 
   func stopStream() {
+    artworkTask?.cancel()
+    artworkTask = nil
+    currentArtworkUrl = nil
+    currentArtwork = nil
+    if let token = timeObserverToken, let p = streamPlayer {
+      p.removeTimeObserver(token)
+    }
+    timeObserverToken = nil
+    if let obs = endObserver {
+      NotificationCenter.default.removeObserver(obs)
+      endObserver = nil
+    }
     itemStatusObservation?.invalidate()
     itemStatusObservation = nil
     timeControlObservation?.invalidate()
@@ -343,5 +519,9 @@ final class DotaroAudioEngine {
     streamPlayer?.pause()
     streamPlayer = nil
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    // If offline ambient is still running, return audio session to gentle mixWithOthers mode
+    if activeAmbientMode != nil {
+      configureAudioSession(primaryMusic: false)
+    }
   }
 }

@@ -16,6 +16,7 @@ import 'package:tempo/services/ics_service.dart';
 import 'package:tempo/services/media_link_parser.dart';
 import 'package:tempo/services/notification_service.dart';
 import 'package:tempo/services/run_route_service.dart';
+import 'package:tempo/services/song_resolver_service.dart';
 import 'package:tempo/services/v3_device_services.dart';
 import 'package:tempo/services/widget_sync_service.dart';
 import 'package:tempo/state/life_os_controller.dart';
@@ -1359,8 +1360,11 @@ void main() {
       expect(widgetsSwift, contains('LogWaterWidgetIntent'));
       expect(widgetsSwift, contains('LogMoodWidgetIntent'));
       expect(widgetsSwift, contains('CancelSleepCheckIntent'));
-      expect(widgetsSwift, contains('ConfirmSleepCheckIntent'));
+      expect(widgetsSwift, contains('WakeUpSleepIntent'));
+      expect(widgetsSwift, isNot(contains('ConfirmSleepCheckIntent')));
       expect(widgetsSwift, contains('DismissIslandAlertIntent'));
+      expect(widgetsSwift, contains('.systemLarge'));
+      expect(widgetsSwift, contains('dotaroNumericTransition'));
 
       final appDelegateSwift = File('ios/Runner/AppDelegate.swift').readAsStringSync();
       expect(appDelegateSwift, contains('willPresent notification'));
@@ -1442,12 +1446,14 @@ void main() {
       expect(los.isJournalLocked, isTrue);
       expect(los.isMoneyLocked, isTrue);
 
-      // 2. Siri Start Morning Run lands on Run GPS segment (1) & exact Dynamic Island alert routing
+      // 2. Siri Start Morning Run navigates to Run GPS segment (1) and requires real GPS
+      // (zero silent fake-GPS fallback when device Location Services are unavailable!)
       await los.applyNativeWidgetActions({'startMorningRun': true});
       expect(los.activeWorld, DotaroWorld.life);
       expect(los.activeSubtabFor(DotaroWorld.life), 'Fitness');
       expect(los.fitnessSegment, 1);
-      expect(los.runActive, isTrue);
+      expect(los.runActive, isFalse);
+      expect(los.gpsStatusError, isNotNull);
 
       los.routeDeepLink('birthday');
       expect(los.activeWorld, DotaroWorld.vault);
@@ -1498,6 +1504,81 @@ void main() {
       ).readAsStringSync();
       expect(liveWidgetSwift, contains('isStaticAlertKind'));
       expect(liveWidgetSwift, contains('alertPillLabel'));
+    });
+
+    test('Dotaro v3.1 — zero demo UI, 1-button sleep wake, SideStore 6-day reminder, Song Resolver & native MP4/Lock Screen audio', () async {
+      SharedPreferences.setMockInitialValues({});
+      final los = LifeOsController();
+      addTearDown(los.dispose);
+      await los.initialize();
+
+      // 1. Auto-Sleep + Morning Wake Review Card (-15m / +15m + 1-5 stars) + WakeUpSleepIntent action
+      final start = DateTime.now().subtract(const Duration(hours: 7));
+      await los.startSleepCheckIn(
+        startedAt: start,
+        startImmediatelyConfirmed: true,
+      );
+      expect(los.activeIdleSession, isNotNull);
+      await los.applyNativeWidgetActions({'sleepCheckAction': 'wake_up'});
+      expect(los.activeIdleSession, isNull);
+      expect(los.recentAutoWakeEntry, isNotNull);
+      final beforeHours = los.recentAutoWakeEntry!.hours;
+      await los.adjustRecentAutoWakeMinutes(-15);
+      expect(los.recentAutoWakeEntry!.hours, closeTo(beforeHours - 0.25, 0.02));
+      await los.adjustRecentAutoWakeMinutes(30);
+      expect(los.recentAutoWakeEntry!.hours, closeTo(beforeHours + 0.25, 0.02));
+      await los.rateRecentAutoWake(5);
+      expect(los.recentAutoWakeEntry, isNull);
+      expect(los.sleepLogs.last.quality, 5);
+
+      // 2. SideStore 6-Day Auto-Refresh Reminder
+      await los.markSideStoreRefreshedNow();
+      expect(los.prefs.sideStoreReminderEnabled, isTrue);
+      final reminders = los.buildLifeOsReminders(now: DateTime.now());
+      expect(reminders.any((r) => r.kind == 'sidestore'), isTrue);
+
+      // 3. Direct stream song resolver passes through zero-latency MP3 streams
+      final directLink = MediaLinkParser.buildModel(
+        'https://ice1.somafm.com/groovesalad-128-mp3',
+        customTitle: 'Groove Salad',
+      );
+      final resolved = await SongResolverService.resolveLink(directLink);
+      expect(resolved.useInlineWebView, isFalse);
+      expect(resolved.tracks.length, 1);
+      expect(resolved.tracks.first.streamUrl, contains('somafm.com'));
+
+      // 4. Native iOS & Android v3.1 engine checks (Lock Screen Media Card + AVAssetWriter MP4)
+      final swiftAudio = File('ios/Runner/DotaroAudioEngine.swift').readAsStringSync();
+      expect(swiftAudio, contains('MPMediaItemArtwork'));
+      expect(swiftAudio, contains('changePlaybackPositionCommand'));
+      expect(swiftAudio, contains('nextTrackCommand'));
+
+      final swiftAppDelegate = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+      expect(swiftAppDelegate, contains('app.dotaro/media_export'));
+      expect(swiftAppDelegate, contains('encodeFramesToMp4'));
+      expect(swiftAppDelegate, contains('AVAssetWriter'));
+
+      final ktAudio = File(
+        'android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt',
+      ).readAsStringSync();
+      expect(ktAudio, contains('MediaSession'));
+      expect(ktAudio, contains('MediaStyle'));
+
+      // 5. ZERO Demo/Test buttons left in screens or Dynamic Island Swift UI!
+      for (final path in [
+        'lib/screens/life_world_screen.dart',
+        'lib/screens/settings_screen.dart',
+        'lib/screens/today_screen.dart',
+        'ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift',
+      ]) {
+        final src = File(path).readAsStringSync();
+        expect(src, isNot(contains('Demo Loop')), reason: '$path still has Demo Loop');
+        expect(src, isNot(contains('DEMO LIVE')), reason: '$path still has DEMO LIVE');
+        expect(src, isNot(contains('Test Check-In')), reason: '$path still has Test Check-In');
+        expect(src, isNot(contains('Yes, Sleeping')), reason: '$path still has Yes, Sleeping');
+        expect(src, isNot(contains('Clear sample data')), reason: '$path still has Clear sample data');
+        expect(src, isNot(contains('Preview Dynamic Island')), reason: '$path still has Preview Dynamic Island');
+      }
     });
   });
 }

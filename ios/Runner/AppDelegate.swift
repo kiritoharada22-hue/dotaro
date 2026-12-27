@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 import UserNotifications
@@ -15,6 +16,7 @@ import WidgetKit
   private var liveActivityChannel: FlutterMethodChannel?
   private var widgetSyncChannel: FlutterMethodChannel?
   private var audioChannel: FlutterMethodChannel?
+  private var mediaExportChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -190,6 +192,124 @@ import WidgetKit
           self?.audioChannel?.invokeMethod("onStreamState", arguments: state)
         }
       }
+      DotaroAudioEngine.shared.onRemoteCommand = { [weak self] cmd in
+        DispatchQueue.main.async {
+          self?.audioChannel?.invokeMethod("onRemoteCommand", arguments: cmd)
+        }
+      }
+      DotaroAudioEngine.shared.onPositionUpdate = { [weak self] pos, dur in
+        DispatchQueue.main.async {
+          self?.audioChannel?.invokeMethod(
+            "onPositionUpdate",
+            arguments: ["position": pos, "duration": dur]
+          )
+        }
+      }
+
+      let exportChan = FlutterMethodChannel(
+        name: "app.dotaro/media_export",
+        binaryMessenger: registrar.messenger()
+      )
+      exportChan.setMethodCallHandler { [weak self] call, result in
+        self?.handleMediaExportCall(call: call, result: result)
+      }
+      self.mediaExportChannel = exportChan
+    }
+  }
+
+  /// Native iOS H.264 `.mp4` Motion Run Replay encoder powered by Apple's built-in
+  /// `AVAssetWriter` (0 MB extra app bloat, ready for Instagram Stories / Reels / Photos!).
+  private func handleMediaExportCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "encodeFramesToMp4",
+          let args = call.arguments as? [String: Any],
+          let framePaths = args["framePaths"] as? [String],
+          let outputPath = args["outputPath"] as? String,
+          !framePaths.isEmpty else {
+      result(nil)
+      return
+    }
+    let fps = Int32((args["fps"] as? NSNumber)?.intValue ?? 15)
+    let width = (args["width"] as? NSNumber)?.intValue ?? 600
+    let height = (args["height"] as? NSNumber)?.intValue ?? 750
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      let outUrl = URL(fileURLWithPath: outputPath)
+      try? FileManager.default.removeItem(at: outUrl)
+      do {
+        let writer = try AVAssetWriter(outputURL: outUrl, fileType: .mp4)
+        let settings: [String: Any] = [
+          AVVideoCodecKey: AVVideoCodecType.h264,
+          AVVideoWidthKey: width,
+          AVVideoHeightKey: height,
+          AVVideoCompressionPropertiesKey: [
+            AVVideoAverageBitRateKey: 3_200_000,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+          ]
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let attrs: [String: Any] = [
+          kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+          kCVPixelBufferWidthKey as String: width,
+          kCVPixelBufferHeightKey as String: height
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+          assetWriterInput: input,
+          sourcePixelBufferAttributes: attrs
+        )
+        guard writer.canAdd(input) else {
+          DispatchQueue.main.async { result(nil) }
+          return
+        }
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+
+        let frameDuration = CMTime(value: 1, timescale: max(1, fps))
+        for (idx, path) in framePaths.enumerated() {
+          while !input.isReadyForMoreMediaData {
+            Thread.sleep(forTimeInterval: 0.005)
+          }
+          guard let img = UIImage(contentsOfFile: path)?.cgImage,
+                let pool = adaptor.pixelBufferPool else { continue }
+          var bufferOpt: CVPixelBuffer?
+          let status = CVPixelBufferPoolCreatePixelBuffer(
+            kCFAllocatorDefault,
+            pool,
+            &bufferOpt
+          )
+          guard status == kCVReturnSuccess, let pb = bufferOpt else { continue }
+          CVPixelBufferLockBaseAddress(pb, [])
+          if let base = CVPixelBufferGetBaseAddress(pb),
+             let ctx = CGContext(
+               data: base,
+               width: width,
+               height: height,
+               bitsPerComponent: 8,
+               bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+               space: CGColorSpaceCreateDeviceRGB(),
+               bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+             ) {
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
+          }
+          CVPixelBufferUnlockBaseAddress(pb, [])
+          let pts = CMTimeMultiply(frameDuration, multiplier: Int32(idx))
+          adaptor.append(pb, withPresentationTime: pts)
+        }
+
+        input.markAsFinished()
+        writer.finishWriting {
+          DispatchQueue.main.async {
+            if writer.status == .completed {
+              result(outputPath)
+            } else {
+              result(nil)
+            }
+          }
+        }
+      } catch {
+        DispatchQueue.main.async { result(nil) }
+      }
     }
   }
 
@@ -217,8 +337,35 @@ import WidgetKit
         return
       }
       let title = (args?["title"] as? String) ?? "Dotaro Radio"
+      let artist = (args?["artist"] as? String) ?? "Dotaro Focus Studio"
+      let artworkUrl = args?["artworkUrl"] as? String
+      let durationSeconds = (args?["durationSeconds"] as? NSNumber)?.doubleValue ?? 0.0
+      let hasQueue = (args?["hasQueue"] as? Bool) ?? false
       let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.72
-      result(DotaroAudioEngine.shared.playStream(urlString: url, title: title, volume: volume))
+      result(
+        DotaroAudioEngine.shared.playStream(
+          urlString: url,
+          title: title,
+          artist: artist,
+          artworkUrl: artworkUrl,
+          durationSeconds: durationSeconds,
+          hasQueue: hasQueue,
+          volume: volume
+        )
+      )
+
+    case "pauseStream":
+      DotaroAudioEngine.shared.pauseStream()
+      result(true)
+
+    case "resumeStream":
+      DotaroAudioEngine.shared.resumeStream()
+      result(true)
+
+    case "seekStream":
+      let seconds = (args?["seconds"] as? NSNumber)?.doubleValue ?? 0.0
+      DotaroAudioEngine.shared.seekStream(seconds: seconds)
+      result(true)
 
     case "setStreamVolume":
       let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.72

@@ -256,7 +256,7 @@ class _TodayQuickRitualBar extends StatelessWidget {
             child: ClayCard(
               borderRadius: 16,
               elevation: 0.4,
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               onTap: () => SundayWeeklyReviewSheet.show(
                 context,
                 controller: controller,
@@ -265,10 +265,10 @@ class _TodayQuickRitualBar extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(LucideIcons.trophy, size: 13, color: p.deadline),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Flexible(
                     child: Text(
-                      'Weekly Review',
+                      'Review',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(

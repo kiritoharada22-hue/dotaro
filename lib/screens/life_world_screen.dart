@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -16,6 +18,7 @@ import '../theme/tempo_theme.dart';
 import '../widgets/clay_glass.dart';
 import '../widgets/clay_motion.dart';
 import '../widgets/life_os_shared.dart';
+import '../widgets/run_share_studio_sheet.dart';
 import 'routines_hub_screen.dart';
 
 /// World 4 — LIFE (`Fitness` · `Fuel` · `Rhythm` · `Rest`)
@@ -1133,8 +1136,8 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
         ? RunRouteService.formatDuration(los.runElapsedSec)
         : (guide != null ? '~${guide.estimatedMinutes}m' : '00:00');
     final modeCaption = los.runActive
-        ? (los.runIsDemo ? 'Demo Run' : 'Live Run')
-        : (guide != null ? 'Planned Route' : 'Morning Run');
+        ? (los.runAutoPaused ? 'Paused' : 'Live')
+        : (guide != null ? 'Route' : 'Distance');
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(isFullscreen ? 26 : 28),
@@ -1437,7 +1440,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                     const SizedBox(width: 6),
                     Text(
                       los.runActive
-                          ? (los.runIsDemo ? 'DEMO LIVE' : 'LIVE GPS')
+                          ? (los.runAutoPaused ? 'AUTO-PAUSED' : 'LIVE GPS')
                           : (los.hasRealGpsFix ? 'GPS READY' : 'LOCATE GPS'),
                       style: const TextStyle(
                         color: Colors.white,
@@ -1578,7 +1581,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
             los.runPoints.map((pt) => LatLng(pt.lat, pt.lng)).toList();
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 128),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 164),
           children: [
             _buildMapCanvas(
               context: context,
@@ -1592,7 +1595,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
             ),
             const SizedBox(height: 10),
 
-            // Sleek Compact Run Action Strip (telemetry lives right on the Strava map scrim!)
+            // Sleek Compact Run Action Strip (100% Real GPS + Smart Auto-Pause — zero Demo clutter!)
             ClayCard(
               borderRadius: 22,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1609,9 +1612,33 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                                 vertical: 11,
                               ),
                             ),
-                            onPressed: () {
+                            onPressed: () async {
                               SoundHaptics.tap();
-                              los.startMorningRun(demoMode: false);
+                              final ok = await los.startMorningRun();
+                              if (!ok && context.mounted) {
+                                final msg = los.gpsStatusError ??
+                                    'Enable Location Services to record a real GPS run.';
+                                final messenger = ScaffoldMessenger.of(context);
+                                messenger.clearSnackBars();
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    behavior: SnackBarBehavior.floating,
+                                    duration: const Duration(seconds: 4),
+                                    content: Text(msg),
+                                    action: kIsWeb
+                                        ? null
+                                        : SnackBarAction(
+                                            label: 'Settings',
+                                            onPressed: () async {
+                                              try {
+                                                await Geolocator
+                                                    .openAppSettings();
+                                              } catch (_) {}
+                                            },
+                                          ),
+                                  ),
+                                );
+                              }
                             },
                             icon: const Icon(LucideIcons.play, size: 15),
                             label: const Text(
@@ -1622,22 +1649,22 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 11,
-                            ),
-                          ),
-                          onPressed: () {
+                        ClayChip(
+                          label: los.prefs.runAutoPauseEnabled
+                              ? 'Auto-Pause'
+                              : 'Manual',
+                          icon: LucideIcons.pauseCircle,
+                          selected: los.prefs.runAutoPauseEnabled,
+                          color: const Color(0xFFFC4C02),
+                          onTap: () {
                             SoundHaptics.tap();
-                            los.startMorningRun(demoMode: true);
+                            los.updatePrefs(
+                              los.prefs.copyWith(
+                                runAutoPauseEnabled:
+                                    !los.prefs.runAutoPauseEnabled,
+                              ),
+                            );
                           },
-                          child: const Text(
-                            'Demo Loop',
-                            maxLines: 1,
-                            softWrap: false,
-                          ),
                         ),
                       ],
                     )
@@ -1679,15 +1706,21 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                             onPressed: () async {
                               final saved = await los.finishMorningRun();
                               if (saved != null && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      saved.distanceMeters >= 50
-                                          ? 'Run saved! ${saved.distanceKm.toStringAsFixed(2)} km · ${RunRouteService.formatPace(saved.paceMinPerKm)}/km'
-                                          : 'Run ended (under 50m not saved).',
+                                if (saved.distanceMeters >= 50) {
+                                  await RunShareStudioSheet.show(
+                                    context,
+                                    run: saved,
+                                    initialMapStyle: _mapStyle,
+                                  );
+                                } else {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Run ended (under 50m not saved).',
+                                      ),
                                     ),
-                                  ),
-                                );
+                                  );
+                                }
                               }
                             },
                             icon: const Icon(LucideIcons.flag, size: 15),
@@ -1842,6 +1875,11 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
               child: ClayCard(
                 borderRadius: 20,
                 padding: const EdgeInsets.all(14),
+                onTap: () => RunShareStudioSheet.show(
+                  context,
+                  run: r,
+                  initialMapStyle: _mapStyle,
+                ),
                 child: Row(
                   children: [
                     SizedBox(
@@ -1850,7 +1888,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                       child: CustomPaint(
                         painter: _MiniRoutePainter(
                           points: r.points,
-                          color: p.deadline,
+                          color: const Color(0xFFFC4C02),
                         ),
                       ),
                     ),
@@ -1868,6 +1906,19 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Share Run Motion / Card',
+                      onPressed: () => RunShareStudioSheet.show(
+                        context,
+                        run: r,
+                        initialMapStyle: _mapStyle,
+                      ),
+                      icon: const Icon(
+                        LucideIcons.share2,
+                        size: 16,
+                        color: Color(0xFFFC4C02),
                       ),
                     ),
                   ],
@@ -2766,16 +2817,20 @@ class _FuelTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Caffeine Half-Life Clock',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      'Caffeine Half-Life',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
+                  const SizedBox(width: 10),
                   Text(
                     clearAt == null
-                        ? 'Sleep-safe now'
-                        : 'Clear by ${DateFormat('HH:mm').format(clearAt)}',
+                        ? 'Sleep-safe'
+                        : 'Clear ${DateFormat('HH:mm').format(clearAt)}',
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                           color: clearAt == null ? p.routine : p.warning,
                           fontWeight: FontWeight.w800,
@@ -3114,13 +3169,26 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                   ],
                 ),
                 Text(
-                  'Bedtime ${wakeBanner.bedtimeLabel} → Wake ${wakeBanner.wokeUpAt != null ? DateFormat('HH:mm').format(wakeBanner.wokeUpAt!) : 'now'} · How rested do you feel?',
+                  'Bedtime ${wakeBanner.bedtimeLabel} → Wake ${wakeBanner.wokeUpAt != null ? DateFormat('HH:mm').format(wakeBanner.wokeUpAt!) : 'now'} · Adjust or rate quality:',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 6,
+                  runSpacing: 6,
                   children: [
+                    ClayChip(
+                      label: '-15m',
+                      selected: false,
+                      color: p.schedule,
+                      onTap: () => los.adjustRecentAutoWakeMinutes(-15),
+                    ),
+                    ClayChip(
+                      label: '+15m',
+                      selected: false,
+                      color: p.schedule,
+                      onTap: () => los.adjustRecentAutoWakeMinutes(15),
+                    ),
                     for (var q = 1; q <= 5; q++)
                       ClayChip(
                         label: '$q★',
@@ -3238,34 +3306,15 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
               const SizedBox(height: 12),
 
               if (active == null)
-                Row(
-                  children: [
-                    Expanded(
-                      child: ClayButton(
-                        label: 'Sleep Now',
-                        icon: LucideIcons.moon,
-                        color: p.schedule,
-                        compact: true,
-                        expanded: true,
-                        onPressed: () => los.startSleepCheckIn(
-                          startImmediatelyConfirmed: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ClayButton(
-                        label: 'Test Check-In',
-                        icon: LucideIcons.sparkles,
-                        color: p.accent,
-                        compact: true,
-                        expanded: true,
-                        onPressed: () => los.startSleepCheckIn(
-                          graceSeconds: cfg.confirmGraceMinutes * 60,
-                        ),
-                      ),
-                    ),
-                  ],
+                ClayButton(
+                  label: 'Start Sleep Now',
+                  icon: LucideIcons.moon,
+                  color: p.schedule,
+                  compact: true,
+                  expanded: true,
+                  onPressed: () => los.startSleepCheckIn(
+                    startImmediatelyConfirmed: true,
+                  ),
                 ),
 
               // Expandable Manual Quick Sleep Log
@@ -3867,8 +3916,8 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
 
 /// Live Dynamic Island Check-In & Active Sleep / Custom Tracker Card:
 /// - While waiting for confirmation: shows countdown ("No reply = auto-counts!")
-///   plus crisp "I'm Awake (Cancel)" & "Yes, Sleeping" buttons.
-/// - Once confirmed (manually or by silence): counts UP live until Wake / Finish!
+///   plus single clean "I'm Still Awake" cancel button.
+/// - Once sleeping: counts UP live until "Good Morning · Wake Up"!
 class _ActiveIdleSessionCard extends StatelessWidget {
   const _ActiveIdleSessionCard({
     required this.session,
@@ -3933,36 +3982,21 @@ class _ActiveIdleSessionCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Tap "${session.isSleep ? 'I\'m Awake' : 'Cancel'}" to stop — or ignore & silence automatically counts ${session.trackerName} from ${DateFormat('HH:mm').format(session.startedAt)}.',
+              'Tap "${session.isSleep ? 'I\'m Still Awake' : 'Cancel'}" if you\'re active — otherwise silence automatically counts ${session.trackerName} from ${DateFormat('HH:mm').format(session.startedAt)}.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onCancel,
-                    icon: const Icon(LucideIcons.x, size: 15),
-                    label: Text(
-                      session.isSleep ? 'I\'m Awake' : 'Cancel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onCancel,
+                icon: const Icon(LucideIcons.x, size: 15),
+                label: Text(
+                  session.isSleep ? 'I\'m Still Awake' : 'Cancel Auto-Track',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: onConfirm,
-                    icon: const Icon(LucideIcons.check, size: 15),
-                    label: Text(
-                      session.isSleep ? 'Yes, Sleeping' : 'Yes, Track',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ],
         ),
@@ -4009,25 +4043,28 @@ class _ActiveIdleSessionCard extends StatelessWidget {
                 ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: onFinish,
-                  icon: const Icon(LucideIcons.sunrise, size: 15),
-                  label: Text(
-                    session.isSleep ? 'I\'m Awake · Log Sleep' : 'Finish & Log',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: onFinish,
+              icon: const Icon(LucideIcons.sunrise, size: 15),
+              label: Text(
+                session.isSleep ? 'Good Morning · Wake Up' : 'Finish & Log',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: onCancel,
-                child: const Text('Discard'),
+            ),
+          ),
+          Center(
+            child: TextButton(
+              onPressed: onCancel,
+              child: Text(
+                'Discard session',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: p.textMuted,
+                    ),
               ),
-            ],
+            ),
           ),
         ],
       ),

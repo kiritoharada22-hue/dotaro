@@ -31,12 +31,14 @@ class FocusScreen extends StatefulWidget {
     this.linkedItem,
     this.embeddedInShell = false,
     this.audioOnly = false,
+    this.audioHeader,
   });
 
   final TempoController controller;
   final TempoItemModel? linkedItem;
   final bool embeddedInShell;
   final bool audioOnly;
+  final Widget? audioHeader;
 
   @override
   State<FocusScreen> createState() => _FocusScreenState();
@@ -154,12 +156,18 @@ class _FocusScreenState extends State<FocusScreen> {
                 TextField(
                   controller: titleCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Shelf Label (optional)',
+                    labelText: 'Label (optional)',
                     hintText: 'Late Night Vinyl',
                   ),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                  ),
                   onPressed: () async {
                     try {
                       final f = await FilePicker.pickFile(
@@ -184,7 +192,7 @@ class _FocusScreenState extends State<FocusScreen> {
                     } catch (_) {}
                   },
                   icon: Icon(LucideIcons.fileAudio, size: 16, color: p.accent),
-                  label: const Text('Pick Local File (.mp3 / .m4a)'),
+                  label: const Text('Local Audio (.mp3 / .m4a)'),
                 ),
               ],
             ),
@@ -213,7 +221,12 @@ class _FocusScreenState extends State<FocusScreen> {
     if (created != null) {
       SoundHaptics.checkDone();
       await widget.controller.addFocusMediaLink(created);
-      if (mounted) setState(() => _activeLinkId = created.id);
+      if (mounted) {
+        setState(() {
+          _soundTabIndex = 2;
+          _activeLinkId = created.id;
+        });
+      }
     }
   }
 
@@ -242,8 +255,12 @@ class _FocusScreenState extends State<FocusScreen> {
         // Dedicated top-level Focus -> Audio tab: full Song Player immediately above the fold!
         if (widget.audioOnly) {
           return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 136),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 148),
             children: [
+              if (widget.audioHeader != null) ...[
+                widget.audioHeader!,
+                const SizedBox(height: 12),
+              ],
               _buildSoundtrackConsole(context, p, ctrl, accent),
             ],
           );
@@ -765,79 +782,98 @@ class _FocusScreenState extends State<FocusScreen> {
     Color accent,
   ) {
     final activeAmbient = ctrl.focusSoundscape != FocusSoundscape.off;
-    final activeRadio = _audio.isPlaying && _audio.activeStation != null;
+    final activeAudio = _audio.hasActiveSession;
+    final activeAudioName = _audio.activeStation?.name ?? _audio.activeTitle;
+    final links = ctrl.settings.savedFocusLinks;
+    final activeLink = (_soundTabIndex == 2 && _activeLinkId != null)
+        ? links.where((l) => l.id == _activeLinkId).firstOrNull
+        : null;
 
-    return GlassSurface(
-      strong: true,
-      borderRadius: 28,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GlassSurface(
+          strong: true,
+          borderRadius: 28,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              DotaroBead(
-                color: activeRadio || activeAmbient ? p.routine : p.textMuted,
-                size: 9,
-                glow: activeRadio || activeAmbient,
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Soundtrack Deck',
-                      style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: [
+                  DotaroBead(
+                    color:
+                        activeAudio || activeAmbient ? p.routine : p.textMuted,
+                    size: 9,
+                    glow: activeAudio || activeAmbient,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Soundtrack Deck',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          activeAudio && activeAmbient
+                              ? '$activeAudioName + ${ctrl.focusSoundscape.label}'
+                              : activeAudio
+                                  ? 'Now Playing · $activeAudioName'
+                                  : activeAmbient
+                                      ? 'Offline · ${ctrl.focusSoundscape.label}'
+                                      : 'Offline ambient, 24/7 radio & links',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
                     ),
-                    Text(
-                      activeRadio && activeAmbient
-                          ? '${_audio.activeStation!.name} + ${ctrl.focusSoundscape.label}'
-                          : activeRadio
-                              ? 'On air · ${_audio.activeStation!.name}'
-                              : activeAmbient
-                                  ? 'Offline · ${ctrl.focusSoundscape.label}'
-                                  : 'Offline ambient, 24/7 radio & links',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  if (activeAudio)
+                    ClayIconButton(
+                      icon: LucideIcons.square,
+                      tooltip: 'Stop audio',
+                      size: 34,
+                      color: p.deadlineSoft,
+                      iconColor: p.deadline,
+                      onPressed: () => _audio.stop(),
                     ),
-                  ],
-                ),
+                ],
               ),
-              if (activeRadio)
-                ClayIconButton(
-                  icon: LucideIcons.square,
-                  tooltip: 'Stop radio',
-                  size: 34,
-                  color: p.deadlineSoft,
-                  iconColor: p.deadline,
-                  onPressed: () => _audio.stop(),
-                ),
+              const SizedBox(height: 14),
+              ClayMorphSegmentBar(
+                labels: const ['Ambient', '24/7 Radio', 'My Links'],
+                selectedIndex: _soundTabIndex,
+                height: 38,
+                activeColor: p.isDark ? accent : p.textPrimary,
+                onSelected: (idx) => setState(() => _soundTabIndex = idx),
+              ),
+              const SizedBox(height: 14),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                child: _soundTabIndex == 0
+                    ? _buildAmbientTab(context, p, ctrl, accent)
+                    : _soundTabIndex == 1
+                        ? _buildRadioTab(context, p, ctrl)
+                        : _buildLinksTab(context, p, ctrl, accent),
+              ),
             ],
           ),
-          const SizedBox(height: 14),
-
-          ClayMorphSegmentBar(
-            labels: const ['Ambient', '24/7 Radio', 'My Links'],
-            selectedIndex: _soundTabIndex,
-            height: 38,
-            activeColor: p.isDark ? accent : p.textPrimary,
-            onSelected: (idx) => setState(() => _soundTabIndex = idx),
-          ),
-          const SizedBox(height: 14),
-
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            switchInCurve: Curves.easeOutCubic,
-            child: _soundTabIndex == 0
-                ? _buildAmbientTab(context, p, ctrl, accent)
-                : _soundTabIndex == 1
-                    ? _buildRadioTab(context, p, ctrl)
-                    : _buildLinksTab(context, p, ctrl, accent),
+        ),
+        // Render inline YouTube/Spotify player OUTSIDE BackdropFilter/AnimatedSwitcher
+        // so HtmlElementView / WKWebView aligns pixel-perfect at every scroll offset!
+        if (activeLink != null) ...[
+          const SizedBox(height: 12),
+          ActiveMediaLinkPlayer(
+            link: activeLink,
+            audioService: _audio,
+            onClose: () => setState(() => _activeLinkId = null),
           ),
         ],
-      ),
+      ],
     );
   }
 
@@ -1089,9 +1125,6 @@ class _FocusScreenState extends State<FocusScreen> {
     Color accent,
   ) {
     final links = ctrl.settings.savedFocusLinks;
-    final activeLink = _activeLinkId == null
-        ? null
-        : links.where((l) => l.id == _activeLinkId).firstOrNull;
 
     return Column(
       key: const ValueKey('tab-links'),
@@ -1115,14 +1148,6 @@ class _FocusScreenState extends State<FocusScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        if (activeLink != null) ...[
-          ActiveMediaLinkPlayer(
-            link: activeLink,
-            audioService: _audio,
-            onClose: () => setState(() => _activeLinkId = null),
-          ),
-          const SizedBox(height: 12),
-        ],
         if (links.isEmpty)
           Container(
             width: double.infinity,

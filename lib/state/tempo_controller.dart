@@ -718,21 +718,6 @@ class TempoController extends ChangeNotifier {
     );
   }
 
-  /// Sends a live preview notification banner directly to Dynamic Island!
-  Future<bool> previewDynamicIslandAlert() async {
-    final now = DateTime.now();
-    final nextAlert = notifications.lastPlanned
-        .where((r) => r.fireAt.isAfter(now))
-        .firstOrNull;
-    return LiveActivityService.startOrUpdateAlert(
-      badge: nextAlert?.kind == 'bill' ? 'BILL DUE' : 'DOTARO ALERT',
-      title: nextAlert?.title ?? 'All notifications route to Dynamic Island',
-      fireAt: nextAlert?.fireAt ?? now.add(const Duration(minutes: 15)),
-      accent: 'terracotta',
-      kind: nextAlert?.kind == 'bill' ? 'bill' : 'alert',
-    );
-  }
-
   // ---- Debounced & Serialized Output Sync (eliminates 23x sync storms!) ----
   Timer? _syncDebounce;
   bool _syncInFlight = false;

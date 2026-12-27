@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 
+import '../domain/models.dart';
 import 'focus_audio_native.dart'
     if (dart.library.js_interop) 'focus_audio_web.dart' as impl;
+import 'song_resolver_service.dart';
 
 @immutable
 class FocusRadioStation {
@@ -20,15 +22,28 @@ class FocusRadioStation {
   final int accentHex;
 }
 
-/// Manages Dotaro's Built-In 24/7 Commercial-Free Focus Radio & Direct Stream
-/// audio playback across Web (`HTMLAudioElement`), iOS (`AVPlayer`), and
-/// Android (`MediaPlayer`). Runs cleanly alongside offline Ambient soundscapes!
+/// Manages Dotaro's Built-In 24/7 Commercial-Free Focus Radio AND Discord-Bot
+/// YouTube/Spotify Track & Playlist Audio Queue with full Spotify-style Lock
+/// Screen artwork, scrubbing, and AirPods Prev/Play-Pause/Next controls!
 class FocusAudioService extends ChangeNotifier {
-  FocusAudioService._();
+  FocusAudioService._() {
+    impl.registerRemoteHandlers(
+      onRemoteCommand: (cmd) {
+        if (cmd == 'next') {
+          skipNext();
+        } else if (cmd == 'previous') {
+          skipPrevious();
+        }
+      },
+      onPositionUpdate: (pos, dur) {
+        _positionSeconds = pos;
+        if (dur > 1.0) _durationSeconds = dur;
+        notifyListeners();
+      },
+    );
+  }
   static final FocusAudioService instance = FocusAudioService._();
 
-  /// Curated commercial-free, zero-login 24/7 listener-supported focus stations
-  /// (SomaFM direct HTTPS MP3 streams — zero ads, screen-off playback).
   static const List<FocusRadioStation> builtInStations = [
     FocusRadioStation(
       id: 'groove_salad',
@@ -72,8 +87,17 @@ class FocusAudioService extends ChangeNotifier {
   String? _activeId;
   String? get activeId => _activeId;
 
+  String? _activeSourceLinkId;
+  String? get activeSourceLinkId => _activeSourceLinkId;
+
   String _activeTitle = '';
   String get activeTitle => _activeTitle;
+
+  String _activeArtist = 'Dotaro Focus Studio';
+  String get activeArtist => _activeArtist;
+
+  String? _activeArtworkUrl;
+  String? get activeArtworkUrl => _activeArtworkUrl;
 
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
@@ -81,35 +105,202 @@ class FocusAudioService extends ChangeNotifier {
   bool _isBuffering = false;
   bool get isBuffering => _isBuffering;
 
+  bool _isResolvingLink = false;
+  bool get isResolvingLink => _isResolvingLink;
+
+  bool _shouldUseInlineWebView = false;
+  bool get shouldUseInlineWebView => _shouldUseInlineWebView;
+
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
 
   double _volume = 0.72;
   double get volume => _volume;
 
-  FocusRadioStation? get activeStation => builtInStations
-      .where((s) => s.id == _activeId)
-      .firstOrNull;
+  double _positionSeconds = 0.0;
+  double get positionSeconds => _positionSeconds;
+
+  double _durationSeconds = 0.0;
+  double get durationSeconds => _durationSeconds;
+
+  List<ResolvedSongTrack> _queue = const [];
+  List<ResolvedSongTrack> get queue => List.unmodifiable(_queue);
+
+  int _queueIndex = 0;
+  int get queueIndex => _queueIndex;
+
+  bool get hasActiveSession =>
+      _activeId != null && (_isPlaying || _isBuffering || _activeTitle.isNotEmpty);
+
+  bool get hasQueue => _queue.length > 1;
+
+  FocusRadioStation? get activeStation =>
+      builtInStations.where((s) => s.id == _activeId).firstOrNull;
 
   Future<void> toggleStation(FocusRadioStation station) async {
     if (_activeId == station.id && (_isPlaying || _isBuffering)) {
       await stop();
       return;
     }
+    _queue = const [];
+    _queueIndex = 0;
+    _activeSourceLinkId = null;
+    _shouldUseInlineWebView = false;
     await playDirectStream(
       id: station.id,
       title: station.name,
+      artist: 'Dotaro 24/7 Radio · ${station.tagline}',
       url: station.streamUrl,
     );
+  }
+
+  /// Resolves ANY YouTube, YT Music, Spotify, or direct audio link directly
+  /// into Dotaro's native audio engine (Discord-bot style) with full Lock
+  /// Screen artwork & controls, falling back cleanly to inline WebView inside
+  /// Dotaro if stream extraction is blocked (e.g. Web CORS).
+  Future<void> playSavedLink(FocusMediaLink link) async {
+    _activeSourceLinkId = link.id;
+    _activeId = link.id;
+    _activeTitle = link.title;
+    _activeArtist = link.platform.label;
+    _activeArtworkUrl = null;
+    _errorMessage = null;
+    _shouldUseInlineWebView = false;
+    _isResolvingLink = true;
+    _isBuffering = true;
+    _isPlaying = false;
+    _positionSeconds = 0.0;
+    _durationSeconds = 0.0;
+    notifyListeners();
+
+    final resolved = await SongResolverService.resolveLink(link);
+    if (_activeSourceLinkId != link.id) return;
+
+    _isResolvingLink = false;
+    if (resolved.useInlineWebView || resolved.tracks.isEmpty) {
+      _isBuffering = false;
+      _isPlaying = false;
+      _queue = const [];
+      _queueIndex = 0;
+      _shouldUseInlineWebView = true;
+      notifyListeners();
+      return;
+    }
+
+    _queue = List<ResolvedSongTrack>.from(resolved.tracks);
+    _queueIndex = 0;
+    await _playQueueIndex(0);
+  }
+
+  Future<void> _playQueueIndex(int index) async {
+    if (_queue.isEmpty || index < 0 || index >= _queue.length) return;
+    _queueIndex = index;
+    var track = _queue[index];
+
+    _activeId = track.id;
+    _activeTitle = track.title;
+    _activeArtist = track.artist;
+    _activeArtworkUrl = track.artworkUrl;
+    _durationSeconds = track.durationSeconds;
+    _positionSeconds = 0.0;
+    _errorMessage = null;
+    _isBuffering = true;
+    _isPlaying = false;
+    notifyListeners();
+
+    if (track.streamUrl == null || track.streamUrl!.isEmpty) {
+      track = await SongResolverService.resolveTrackStream(track);
+      if (_queueIndex != index || _activeId != track.id) return;
+      _queue[index] = track;
+    }
+
+    if (track.streamUrl == null || track.streamUrl!.isEmpty) {
+      if (_queue.length > 1 && index + 1 < _queue.length) {
+        await _playQueueIndex(index + 1);
+        return;
+      }
+      _isBuffering = false;
+      _shouldUseInlineWebView = true;
+      notifyListeners();
+      return;
+    }
+
+    await playDirectStream(
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      artworkUrl: track.artworkUrl,
+      durationSeconds: track.durationSeconds,
+      url: track.streamUrl!,
+      preserveQueue: true,
+    );
+  }
+
+  Future<void> playQueueTrackAt(int index) async {
+    await _playQueueIndex(index);
+  }
+
+  Future<void> skipNext() async {
+    if (_queue.length <= 1) return;
+    final next = (_queueIndex + 1) % _queue.length;
+    await _playQueueIndex(next);
+  }
+
+  Future<void> skipPrevious() async {
+    if (_queue.length <= 1) {
+      await seekTo(0);
+      return;
+    }
+    if (_positionSeconds > 4.0) {
+      await seekTo(0);
+      return;
+    }
+    final prev = (_queueIndex - 1 + _queue.length) % _queue.length;
+    await _playQueueIndex(prev);
+  }
+
+  Future<void> togglePlayPause() async {
+    if (_activeId == null) return;
+    if (_isPlaying) {
+      _isPlaying = false;
+      _isBuffering = false;
+      notifyListeners();
+      await impl.pauseStreamUrl();
+    } else {
+      _isPlaying = true;
+      notifyListeners();
+      await impl.resumeStreamUrl();
+    }
+  }
+
+  Future<void> seekTo(double seconds) async {
+    _positionSeconds = seconds.clamp(
+      0.0,
+      _durationSeconds > 0 ? _durationSeconds : 86400.0,
+    );
+    notifyListeners();
+    await impl.seekStreamUrl(_positionSeconds);
   }
 
   Future<void> playDirectStream({
     required String id,
     required String title,
+    String artist = 'Dotaro Focus Studio',
+    String? artworkUrl,
+    double durationSeconds = 0.0,
     required String url,
+    bool preserveQueue = false,
   }) async {
+    if (!preserveQueue) {
+      _queue = const [];
+      _queueIndex = 0;
+    }
     _activeId = id;
     _activeTitle = title;
+    _activeArtist = artist;
+    _activeArtworkUrl = artworkUrl;
+    _durationSeconds = durationSeconds;
+    _positionSeconds = 0.0;
     _errorMessage = null;
     _isBuffering = true;
     _isPlaying = false;
@@ -118,6 +309,10 @@ class FocusAudioService extends ChangeNotifier {
     final ok = await impl.playStreamUrl(
       url,
       title: title,
+      artist: artist,
+      artworkUrl: artworkUrl,
+      durationSeconds: durationSeconds,
+      hasQueue: _queue.length > 1,
       volume: _volume,
       onStateChanged: (state) {
         if (_activeId != id) return;
@@ -130,10 +325,23 @@ class FocusAudioService extends ChangeNotifier {
         } else if (state == 'paused') {
           _isBuffering = false;
           _isPlaying = false;
+        } else if (state == 'ended') {
+          _isBuffering = false;
+          _isPlaying = false;
+          if (_queue.length > 1 && _queueIndex + 1 < _queue.length) {
+            _playQueueIndex(_queueIndex + 1);
+            return;
+          }
         } else if (state == 'error') {
           _isBuffering = false;
           _isPlaying = false;
-          _errorMessage = 'Stream unreachable right now — check internet or try another channel.';
+          if (_activeSourceLinkId != null) {
+            // Auto-fallback to inline WebView inside Dotaro!
+            _shouldUseInlineWebView = true;
+          } else {
+            _errorMessage =
+                'Stream unreachable right now — check internet or try another channel.';
+          }
         }
         notifyListeners();
       },
@@ -142,7 +350,11 @@ class FocusAudioService extends ChangeNotifier {
     if (!ok && _activeId == id) {
       _isBuffering = false;
       _isPlaying = false;
-      _errorMessage ??= 'Could not start stream right now.';
+      if (_activeSourceLinkId != null) {
+        _shouldUseInlineWebView = true;
+      } else {
+        _errorMessage ??= 'Could not start stream right now.';
+      }
       notifyListeners();
     }
   }
@@ -155,10 +367,19 @@ class FocusAudioService extends ChangeNotifier {
 
   Future<void> stop() async {
     _activeId = null;
+    _activeSourceLinkId = null;
     _activeTitle = '';
+    _activeArtist = 'Dotaro Focus Studio';
+    _activeArtworkUrl = null;
     _isPlaying = false;
     _isBuffering = false;
+    _isResolvingLink = false;
+    _shouldUseInlineWebView = false;
     _errorMessage = null;
+    _positionSeconds = 0.0;
+    _durationSeconds = 0.0;
+    _queue = const [];
+    _queueIndex = 0;
     await impl.stopStreamUrl();
     notifyListeners();
   }

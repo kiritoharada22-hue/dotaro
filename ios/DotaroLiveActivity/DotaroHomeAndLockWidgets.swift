@@ -87,7 +87,7 @@ struct LogMoodWidgetIntent: AppIntent {
 
 @available(iOS 17.0, *)
 struct CancelSleepCheckIntent: LiveActivityIntent {
-  static var title: LocalizedStringResource = "I'm Awake (Cancel Sleep)"
+  static var title: LocalizedStringResource = "I'm Still Awake"
   static var description = IntentDescription("Cancels Dotaro's Dynamic Island sleep check-in when you are still awake.")
 
   func perform() async throws -> some IntentResult {
@@ -102,26 +102,15 @@ struct CancelSleepCheckIntent: LiveActivityIntent {
 }
 
 @available(iOS 17.0, *)
-struct ConfirmSleepCheckIntent: LiveActivityIntent {
-  static var title: LocalizedStringResource = "Yes, I'm Sleeping"
-  static var description = IntentDescription("Confirms sleep tracking immediately from Dotaro's Dynamic Island.")
+struct WakeUpSleepIntent: LiveActivityIntent {
+  static var title: LocalizedStringResource = "Good Morning · Wake Up"
+  static var description = IntentDescription("Ends active sleep tracking and logs your sleep session in Dotaro.")
 
   func perform() async throws -> some IntentResult {
-    DotaroSharedStore.setSleepCheckAction("confirmed")
+    DotaroSharedStore.setSleepCheckAction("wake_up")
     #if canImport(ActivityKit)
     for activity in Activity<DotaroActivityAttributes>.activities {
-      let prev = activity.content.state
-      let nextState = DotaroActivityAttributes.ContentState(
-        title: "Counting sleep · wake anytime",
-        badge: "SLEEPING",
-        accent: "indigo",
-        kind: "sleep_active",
-        startEpochMs: prev.startEpochMs,
-        endEpochMs: prev.startEpochMs + (14 * 3600 * 1000),
-        isPaused: false,
-        pausedRemainingSeconds: 0
-      )
-      await activity.update(ActivityContent(state: nextState, staleDate: Date().addingTimeInterval(14 * 3600)))
+      await activity.end(nil, dismissalPolicy: .immediate)
     }
     #endif
     return .result()
@@ -217,12 +206,24 @@ private struct DotaroPalette {
   var deadline: Color { Color(red: 0.86, green: 0.40, blue: 0.33) }
   var routine: Color { Color(red: 0.29, green: 0.66, blue: 0.50) }
   var accent: Color { Color(red: 0.51, green: 0.47, blue: 0.88) }
+  var teal: Color { Color(red: 0.14, green: 0.61, blue: 0.70) }
 
   func color(forType type: String) -> Color {
     switch type {
     case "deadline": return deadline
     case "routine": return routine
     default: return schedule
+    }
+  }
+
+  func moodColor(_ key: String) -> Color {
+    switch key {
+    case "radiant": return Color(red: 0.92, green: 0.72, blue: 0.35)
+    case "calm": return Color(red: 0.18, green: 0.66, blue: 0.50)
+    case "steady": return Color(red: 0.40, green: 0.38, blue: 0.91)
+    case "foggy": return Color(red: 0.58, green: 0.58, blue: 0.67)
+    case "drained": return Color(red: 0.93, green: 0.39, blue: 0.33)
+    default: return Color.gray.opacity(0.28)
     }
   }
 }
@@ -237,6 +238,15 @@ private extension View {
       background(bg())
     }
   }
+
+  @ViewBuilder
+  func dotaroNumericTransition() -> some View {
+    if #available(iOS 17.0, *) {
+      contentTransition(.numericText())
+    } else {
+      self
+    }
+  }
 }
 
 @available(iOS 16.2, *)
@@ -248,7 +258,7 @@ private func liveCountdownRange(dueEpochMs: Double, now: Date) -> ClosedRange<Da
   return now...due
 }
 
-// MARK: - 1. Today Overview (Home Medium + Lock Screen Rectangular)
+// MARK: - 1. Today Overview & 4x4 Life OS Command Center (Small + Medium + Large + Lock Rectangular)
 
 @available(iOS 16.2, *)
 struct DotaroTodayWidgetView: View {
@@ -260,34 +270,116 @@ struct DotaroTodayWidgetView: View {
     switch family {
     case .accessoryRectangular:
       lockRectangularView
+    case .systemSmall:
+      homeSmallView
+    case .systemLarge:
+      homeLargeCommandCenterView
     default:
       homeMediumView
     }
   }
 
+  /// Info-dense Lock Screen Command Strip: progress bar + next up + hydration + bills!
   private var lockRectangularView: some View {
     let snap = entry.snapshot
-    return VStack(alignment: .leading, spacing: 2) {
+    let total = max(snap.totalCount, 1)
+    let ratio = snap.totalCount == 0 ? 1.0 : min(max(Double(snap.doneCount) / Double(total), 0.0), 1.0)
+    let waterPct = Int(min(max(Double(snap.safeWaterMl) / Double(snap.safeWaterGoalMl), 0.0), 1.0) * 100)
+
+    return VStack(alignment: .leading, spacing: 2.5) {
       HStack(spacing: 4) {
         Image(systemName: snap.nextUpType == "deadline" ? "hourglass" : "sun.max.fill")
           .font(.system(size: 10, weight: .bold))
         Text("DOTARO · \(snap.doneCount)/\(snap.totalCount)")
           .font(.system(size: 10, weight: .heavy, design: .rounded))
+          .dotaroNumericTransition()
           .lineLimit(1)
+        Spacer(minLength: 2)
+        Image(systemName: "drop.fill")
+          .font(.system(size: 8.5, weight: .bold))
+        Text("\(waterPct)%")
+          .font(.system(size: 9.5, weight: .bold, design: .rounded))
+          .dotaroNumericTransition()
       }
       .widgetAccentable()
 
       Text(snap.nextUpTitle)
-        .font(.system(size: 13, weight: .bold, design: .rounded))
+        .font(.system(size: 12.5, weight: .bold, design: .rounded))
         .lineLimit(1)
 
-      Text(snap.nextUpSubtitle)
-        .font(.system(size: 11, weight: .medium, design: .rounded))
+      Gauge(value: ratio) {
+        EmptyView()
+      }
+      .gaugeStyle(.accessoryLinearCapacity)
+      .tint(.primary)
+
+      Text(snap.safeUnpaidBillsCount > 0 ? snap.safeNextBillSummary : snap.nextUpSubtitle)
+        .font(.system(size: 10.5, weight: .medium, design: .rounded))
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     .dotaroWidgetBackground { Color.clear }
+    .widgetURL(URL(string: "dotaro://today"))
+  }
+
+  private var homeSmallView: some View {
+    let p = DotaroPalette(isDark: colorScheme == .dark)
+    let snap = entry.snapshot
+    let total = max(snap.totalCount, 1)
+    let ratio = snap.totalCount == 0 ? 1.0 : min(max(Double(snap.doneCount) / Double(total), 0.0), 1.0)
+
+    return VStack(alignment: .leading, spacing: 7) {
+      HStack {
+        Text("TODAY")
+          .font(.system(size: 10, weight: .heavy, design: .rounded))
+          .tracking(0.6)
+          .foregroundStyle(p.schedule)
+        Spacer()
+        Text("\(snap.doneCount)/\(snap.totalCount)")
+          .font(.system(size: 11, weight: .heavy, design: .rounded))
+          .foregroundStyle(p.schedule)
+          .dotaroNumericTransition()
+      }
+
+      GeometryReader { geo in
+        ZStack(alignment: .leading) {
+          Capsule().fill(p.schedule.opacity(p.isDark ? 0.22 : 0.14))
+          Capsule().fill(p.schedule).frame(width: max(6, geo.size.width * ratio))
+        }
+      }
+      .frame(height: 5)
+
+      Text(snap.nextUpTitle)
+        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+        .foregroundStyle(p.textPrimary)
+        .lineLimit(2)
+
+      Text(snap.nextUpSubtitle)
+        .font(.system(size: 11, weight: .medium, design: .rounded))
+        .foregroundStyle(p.textMuted)
+        .lineLimit(1)
+
+      Spacer(minLength: 0)
+
+      HStack(spacing: 6) {
+        Image(systemName: "drop.fill")
+          .font(.system(size: 9.5, weight: .bold))
+          .foregroundStyle(p.teal)
+        Text("\(snap.safeWaterMl)ml")
+          .font(.system(size: 10.5, weight: .bold, design: .rounded))
+          .foregroundStyle(p.textMuted)
+          .dotaroNumericTransition()
+        Spacer()
+        Text(String(format: "%.1fkm", snap.safeWeeklyRunKm))
+          .font(.system(size: 10.5, weight: .bold, design: .rounded))
+          .foregroundStyle(p.routine)
+      }
+    }
+    .padding(14)
+    .dotaroWidgetBackground {
+      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
     .widgetURL(URL(string: "dotaro://today"))
   }
 
@@ -308,6 +400,7 @@ struct DotaroTodayWidgetView: View {
         Text(snap.summaryLine)
           .font(.system(size: 10.5, weight: .bold, design: .rounded))
           .foregroundStyle(p.schedule)
+          .dotaroNumericTransition()
           .padding(.horizontal, 8)
           .padding(.vertical, 3)
           .background(p.schedule.opacity(p.isDark ? 0.22 : 0.13), in: Capsule())
@@ -356,6 +449,222 @@ struct DotaroTodayWidgetView: View {
     }
     .widgetURL(URL(string: "dotaro://today"))
   }
+
+  /// Large (4x4) Full Life OS Command Center Widget:
+  /// Today's Flow + Interactive Routines + Fuel (+250ml) + Fitness/Sleep + Vault Bills + 7-Day Mood Beads!
+  private var homeLargeCommandCenterView: some View {
+    let p = DotaroPalette(isDark: colorScheme == .dark)
+    let snap = entry.snapshot
+    let waterRatio = min(max(Double(snap.safeWaterMl) / Double(snap.safeWaterGoalMl), 0.0), 1.0)
+
+    return VStack(alignment: .leading, spacing: 10) {
+      // Header bar
+      HStack {
+        HStack(spacing: 5) {
+          Circle().fill(p.deadline).frame(width: 7, height: 7)
+          Text("DOTARO · \(snap.dateLabel.uppercased())")
+            .font(.system(size: 11, weight: .heavy, design: .rounded))
+            .tracking(0.6)
+            .foregroundStyle(p.textPrimary)
+        }
+        Spacer()
+        Text(snap.summaryLine)
+          .font(.system(size: 10.5, weight: .bold, design: .rounded))
+          .foregroundStyle(p.schedule)
+          .dotaroNumericTransition()
+          .padding(.horizontal, 9)
+          .padding(.vertical, 3)
+          .background(p.schedule.opacity(p.isDark ? 0.22 : 0.13), in: Capsule())
+      }
+
+      // Section 1: Today's Top Dots
+      VStack(alignment: .leading, spacing: 5) {
+        Text("TODAY'S FLOW")
+          .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+          .tracking(0.7)
+          .foregroundStyle(p.textMuted)
+
+        if snap.todayRows.isEmpty {
+          HStack(spacing: 6) {
+            Circle().fill(p.routine).frame(width: 6, height: 6)
+            Text("\(snap.nextUpTitle) · \(snap.nextUpSubtitle)")
+              .font(.system(size: 12, weight: .semibold, design: .rounded))
+              .foregroundStyle(p.textPrimary)
+              .lineLimit(1)
+          }
+        } else {
+          ForEach(snap.todayRows.prefix(4)) { row in
+            HStack(spacing: 7) {
+              Circle()
+                .fill(p.color(forType: row.type))
+                .frame(width: 6.5, height: 6.5)
+              Text(row.title)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(row.done ? p.textMuted : p.textPrimary)
+                .strikethrough(row.done)
+                .lineLimit(1)
+              Spacer(minLength: 4)
+              Text(row.subtitle)
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .foregroundStyle(p.textMuted)
+                .lineLimit(1)
+            }
+          }
+        }
+      }
+      .padding(10)
+      .background(p.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+      // Section 2: Interactive Routine Quick-Check (up to 2 routines)
+      if !snap.checklistRows.isEmpty {
+        VStack(alignment: .leading, spacing: 5) {
+          ForEach(snap.checklistRows.prefix(2)) { r in
+            largeRoutineRow(r, palette: p)
+          }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(p.routine.opacity(p.isDark ? 0.14 : 0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      }
+
+      // Section 3: 2x2 Life OS Vitals Grid
+      HStack(spacing: 8) {
+        // Fuel tile + 1-tap +250ml button
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 4) {
+            Image(systemName: "drop.fill")
+              .font(.system(size: 10, weight: .bold))
+              .foregroundStyle(p.teal)
+            Text("FUEL")
+              .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+              .foregroundStyle(p.teal)
+            Spacer()
+            #if canImport(AppIntents)
+            if #available(iOS 17.0, *) {
+              Button(intent: LogWaterWidgetIntent()) {
+                Text("+250")
+                  .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(p.teal, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+            #endif
+          }
+          Text("\(snap.safeWaterMl) / \(snap.safeWaterGoalMl)ml")
+            .font(.system(size: 12, weight: .heavy, design: .rounded))
+            .foregroundStyle(p.textPrimary)
+            .dotaroNumericTransition()
+            .lineLimit(1)
+          GeometryReader { geo in
+            ZStack(alignment: .leading) {
+              Capsule().fill(p.teal.opacity(0.18))
+              Capsule().fill(p.teal).frame(width: max(5, geo.size.width * waterRatio))
+            }
+          }
+          .frame(height: 4.5)
+          Text("Protein \(snap.safeProteinG)g · \(snap.safeCaffeineLabel)")
+            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+            .foregroundStyle(p.textMuted)
+            .lineLimit(1)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(p.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+        // Fitness & Sleep tile
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 4) {
+            Image(systemName: "figure.run")
+              .font(.system(size: 10, weight: .bold))
+              .foregroundStyle(p.routine)
+            Text("FITNESS & REST")
+              .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+              .foregroundStyle(p.routine)
+              .lineLimit(1)
+          }
+          Text(String(format: "%.1f km · %d sess", snap.safeWeeklyRunKm, snap.safeWeeklyWorkouts))
+            .font(.system(size: 12, weight: .heavy, design: .rounded))
+            .foregroundStyle(p.textPrimary)
+            .dotaroNumericTransition()
+            .lineLimit(1)
+          Text("Next: \(snap.safeNextSplitName)")
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .foregroundStyle(p.textMuted)
+            .lineLimit(1)
+          Text(snap.safeLastSleepLabel)
+            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+            .foregroundStyle(p.accent)
+            .lineLimit(1)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(p.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+
+      // Bottom strip: Vault Bills + 7-Day Mood Beads
+      HStack(spacing: 8) {
+        HStack(spacing: 5) {
+          Image(systemName: "creditcard.fill")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(snap.safeUnpaidBillsCount > 0 ? p.deadline : p.routine)
+          Text(snap.safeNextBillSummary)
+            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+            .foregroundStyle(p.textPrimary)
+            .lineLimit(1)
+        }
+        Spacer(minLength: 4)
+        HStack(spacing: 4) {
+          ForEach(Array(snap.safeMoodWeek.enumerated()), id: \.offset) { _, key in
+            Circle()
+              .fill(p.moodColor(key))
+              .frame(width: 8, height: 8)
+          }
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 7)
+      .background(p.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+    .padding(14)
+    .dotaroWidgetBackground {
+      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    .widgetURL(URL(string: "dotaro://today"))
+  }
+
+  @ViewBuilder
+  private func largeRoutineRow(_ r: DotaroWidgetRow, palette p: DotaroPalette) -> some View {
+    let content = HStack(spacing: 7) {
+      Image(systemName: r.done ? "checkmark.circle.fill" : "circle")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(p.routine)
+      Text(r.title)
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(r.done ? p.textMuted : p.textPrimary)
+        .strikethrough(r.done)
+        .lineLimit(1)
+      Spacer(minLength: 4)
+      Text(r.subtitle)
+        .font(.system(size: 10, weight: .bold, design: .rounded))
+        .foregroundStyle(p.routine)
+        .lineLimit(1)
+    }
+    #if canImport(AppIntents)
+    if #available(iOS 17.0, *) {
+      Button(intent: ToggleRoutineIntent(routineId: r.id)) {
+        content
+      }
+      .buttonStyle(.plain)
+    } else {
+      content
+    }
+    #else
+    content
+    #endif
+  }
 }
 
 @available(iOS 16.2, *)
@@ -366,9 +675,9 @@ struct DotaroTodayWidget: Widget {
     StaticConfiguration(kind: kind, provider: DotaroTimelineProvider()) { entry in
       DotaroTodayWidgetView(entry: entry)
     }
-    .configurationDisplayName("Dotaro Today")
-    .description("Today's schedule, deadlines, and progress on your Home or Lock Screen.")
-    .supportedFamilies([.systemMedium, .accessoryRectangular])
+    .configurationDisplayName("Dotaro Today & Command Center")
+    .description("Today's flow, interactive routines, hydration, fitness, bills & mood — available in Small, Medium, Large 4×4, and Lock Screen.")
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
   }
 }
 
@@ -405,31 +714,40 @@ struct DotaroCountdownWidgetView: View {
     .widgetURL(URL(string: "dotaro://today"))
   }
 
+  /// Upgraded Lock Screen Deadline card with live ticking timer + linear urgency progress bar!
   private var lockRectangularView: some View {
     let snap = entry.snapshot
     let liveRange = liveCountdownRange(dueEpochMs: snap.topDeadlineDueEpochMs, now: entry.date)
-    return VStack(alignment: .leading, spacing: 2) {
+    let progress = Double(min(max(snap.topDeadlineProgress, 0), 100)) / 100.0
+
+    return VStack(alignment: .leading, spacing: 2.5) {
       HStack(spacing: 4) {
         Image(systemName: "hourglass")
           .font(.system(size: 10, weight: .bold))
         Text("DEADLINE · \(snap.topDeadlinePriority.uppercased())")
-          .font(.system(size: 10, weight: .heavy, design: .rounded))
+          .font(.system(size: 9.5, weight: .heavy, design: .rounded))
           .lineLimit(1)
       }
       .widgetAccentable()
 
       Text(snap.topDeadlineTitle)
-        .font(.system(size: 13, weight: .bold, design: .rounded))
+        .font(.system(size: 12.5, weight: .bold, design: .rounded))
         .lineLimit(1)
+
+      Gauge(value: progress) {
+        EmptyView()
+      }
+      .gaugeStyle(.accessoryLinearCapacity)
+      .tint(.primary)
 
       if let range = liveRange {
         Text(timerInterval: range, countsDown: true)
-          .font(.system(size: 12, weight: .semibold, design: .rounded))
+          .font(.system(size: 11.5, weight: .bold, design: .rounded))
           .monospacedDigit()
           .foregroundStyle(.secondary)
       } else {
         Text(snap.topDeadlineCountdown)
-          .font(.system(size: 11.5, weight: .medium, design: .rounded))
+          .font(.system(size: 11, weight: .semibold, design: .rounded))
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
@@ -468,6 +786,7 @@ struct DotaroCountdownWidgetView: View {
         Text(snap.topDeadlineCountdown)
           .font(.system(size: 20, weight: .heavy, design: .rounded))
           .foregroundStyle(p.deadline)
+          .dotaroNumericTransition()
           .minimumScaleFactor(0.75)
           .lineLimit(1)
       }
@@ -514,7 +833,7 @@ struct DotaroCountdownWidget: Widget {
       DotaroCountdownWidgetView(entry: entry)
     }
     .configurationDisplayName("Deadline Countdown")
-    .description("Live countdown to your nearest deadline on Home or Lock Screen.")
+    .description("Live ticking countdown & urgency bar on your Home or Lock Screen.")
     .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryInline])
   }
 }
@@ -616,7 +935,7 @@ struct DotaroChecklistWidget: Widget {
       DotaroChecklistWidgetView(entry: entry)
     }
     .configurationDisplayName("Daily Routines")
-    .description("Track your daily routine check-ins and streaks on your Home Screen.")
+    .description("Check off daily routines right from your Home Screen.")
     .supportedFamilies([.systemMedium])
   }
 }
@@ -648,6 +967,7 @@ struct DotaroDailyRingWidgetView: View {
         VStack(spacing: -1) {
           Text("\(snap.doneCount)")
             .font(.system(size: 16, weight: .heavy, design: .rounded))
+            .dotaroNumericTransition()
           Text("/\(snap.totalCount)")
             .font(.system(size: 9, weight: .bold, design: .rounded))
             .foregroundStyle(.secondary)
@@ -670,12 +990,12 @@ struct DotaroDailyRingWidget: Widget {
       DotaroDailyRingWidgetView(entry: entry)
     }
     .configurationDisplayName("Daily Rhythm Ring")
-    .description("A calm progress ring showing today's completed dots right on your Lock Screen.")
+    .description("Animated progress ring showing today's completed dots on your Lock Screen.")
     .supportedFamilies([.accessoryCircular, .accessoryInline])
   }
 }
 
-// MARK: - 5. Fuel Carafe & Caffeine Widget (Interactive +250ml / +25g + Lock Circular)
+// MARK: - 5. Fuel Carafe & Caffeine Widget (Home Small/Medium + Lock Circular + Lock Rectangular)
 
 @available(iOS 16.2, *)
 struct DotaroFuelWidgetView: View {
@@ -688,18 +1008,48 @@ struct DotaroFuelWidgetView: View {
     let ratio = min(max(Double(snap.safeWaterMl) / Double(snap.safeWaterGoalMl), 0.0), 1.0)
     let teal = Color(red: 0.14, green: 0.61, blue: 0.70)
 
-    if family == .accessoryCircular {
+    switch family {
+    case .accessoryCircular:
       Gauge(value: ratio) {
         Image(systemName: "drop.fill")
       } currentValueLabel: {
         Text("\(Int(ratio * 100))%")
           .font(.system(size: 13, weight: .heavy, design: .rounded))
+          .dotaroNumericTransition()
       }
       .gaugeStyle(.accessoryCircular)
       .widgetAccentable()
       .dotaroWidgetBackground { Color.clear }
-      .widgetURL(URL(string: "dotaro://life"))
-    } else {
+      .widgetURL(URL(string: "dotaro://fuel"))
+
+    case .accessoryRectangular:
+      VStack(alignment: .leading, spacing: 2.5) {
+        HStack(spacing: 4) {
+          Image(systemName: "drop.fill")
+            .font(.system(size: 10, weight: .bold))
+          Text("FUEL · \(snap.safeWaterMl)/\(snap.safeWaterGoalMl)ml")
+            .font(.system(size: 10, weight: .heavy, design: .rounded))
+            .dotaroNumericTransition()
+            .lineLimit(1)
+        }
+        .widgetAccentable()
+
+        Gauge(value: ratio) {
+          EmptyView()
+        }
+        .gaugeStyle(.accessoryLinearCapacity)
+        .tint(.primary)
+
+        Text("Protein \(snap.safeProteinG)/\(snap.safeProteinGoalG)g · \(snap.safeCaffeineLabel)")
+          .font(.system(size: 10.5, weight: .medium, design: .rounded))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      .dotaroWidgetBackground { Color.clear }
+      .widgetURL(URL(string: "dotaro://fuel"))
+
+    default:
       let p = DotaroPalette(isDark: colorScheme == .dark)
       VStack(alignment: .leading, spacing: 8) {
         HStack {
@@ -721,6 +1071,7 @@ struct DotaroFuelWidgetView: View {
           Text("\(snap.safeWaterMl)")
             .font(.system(size: 22, weight: .heavy, design: .rounded))
             .foregroundStyle(p.textPrimary)
+            .dotaroNumericTransition()
           Text("/ \(snap.safeWaterGoalMl) ml")
             .font(.system(size: 11, weight: .semibold, design: .rounded))
             .foregroundStyle(p.textMuted)
@@ -737,6 +1088,7 @@ struct DotaroFuelWidgetView: View {
         Text("Protein \(snap.safeProteinG) / \(snap.safeProteinGoalG)g")
           .font(.system(size: 11.5, weight: .semibold, design: .rounded))
           .foregroundStyle(p.textMuted)
+          .dotaroNumericTransition()
 
         Spacer(minLength: 0)
 
@@ -786,62 +1138,113 @@ struct DotaroFuelWidget: Widget {
       DotaroFuelWidgetView(entry: entry)
     }
     .configurationDisplayName("Hydration & Fuel")
-    .description("Log water or protein in 1 tap and glance at your caffeine clear clock.")
-    .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
+    .description("Log water or protein in 1 tap and check hydration + caffeine on Home or Lock Screen.")
+    .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
   }
 }
 
-// MARK: - 6. Fitness & Morning Run Pulse Widget
+// MARK: - 6. Fitness & Morning Run Pulse Widget (Home Small/Medium + Lock Circular + Lock Rectangular)
 
 @available(iOS 16.2, *)
 struct DotaroFitnessWidgetView: View {
+  @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme
   let entry: DotaroWidgetEntry
 
   var body: some View {
-    let p = DotaroPalette(isDark: colorScheme == .dark)
     let snap = entry.snapshot
+    let weeklyGoalKm = 20.0
+    let kmRatio = min(max(snap.safeWeeklyRunKm / weeklyGoalKm, 0.0), 1.0)
 
-    VStack(alignment: .leading, spacing: 7) {
-      HStack(spacing: 5) {
+    switch family {
+    case .accessoryCircular:
+      Gauge(value: kmRatio) {
         Image(systemName: "figure.run")
-          .font(.system(size: 11, weight: .bold))
-          .foregroundStyle(p.routine)
-        Text("FITNESS STUDIO")
-          .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-          .tracking(0.6)
-          .foregroundStyle(p.routine)
+      } currentValueLabel: {
+        VStack(spacing: -1) {
+          Text(String(format: "%.1f", snap.safeWeeklyRunKm))
+            .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+            .dotaroNumericTransition()
+          Text("km")
+            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+            .foregroundStyle(.secondary)
+        }
       }
+      .gaugeStyle(.accessoryCircular)
+      .widgetAccentable()
+      .dotaroWidgetBackground { Color.clear }
+      .widgetURL(URL(string: "dotaro://run"))
 
-      Text(String(format: "%.1f km", snap.safeWeeklyRunKm))
-        .font(.system(size: 24, weight: .heavy, design: .rounded))
-        .foregroundStyle(p.textPrimary)
+    case .accessoryRectangular:
+      VStack(alignment: .leading, spacing: 2.5) {
+        HStack(spacing: 4) {
+          Image(systemName: "figure.run")
+            .font(.system(size: 10, weight: .bold))
+          Text(String(format: "FITNESS · %.1f km · %d sess", snap.safeWeeklyRunKm, snap.safeWeeklyWorkouts))
+            .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+            .dotaroNumericTransition()
+            .lineLimit(1)
+        }
+        .widgetAccentable()
 
-      Text("\(snap.safeWeeklyWorkouts) sessions this week")
-        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-        .foregroundStyle(p.textMuted)
-
-      Spacer(minLength: 0)
-
-      HStack(spacing: 6) {
-        Image(systemName: "dumbbell.fill")
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(p.schedule)
         Text("Next: \(snap.safeNextSplitName)")
-          .font(.system(size: 11.5, weight: .bold, design: .rounded))
-          .foregroundStyle(p.textPrimary)
+          .font(.system(size: 12.5, weight: .bold, design: .rounded))
+          .lineLimit(1)
+
+        Text(snap.safeLastSleepLabel)
+          .font(.system(size: 10.5, weight: .medium, design: .rounded))
+          .foregroundStyle(.secondary)
           .lineLimit(1)
       }
-      Text("\(snap.safeLatestPrSummary) · \(snap.safeLastSleepLabel)")
-        .font(.system(size: 10.5, weight: .medium, design: .rounded))
-        .foregroundStyle(p.textMuted)
-        .lineLimit(1)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      .dotaroWidgetBackground { Color.clear }
+      .widgetURL(URL(string: "dotaro://fitness"))
+
+    default:
+      let p = DotaroPalette(isDark: colorScheme == .dark)
+      VStack(alignment: .leading, spacing: 7) {
+        HStack(spacing: 5) {
+          Image(systemName: "figure.run")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(p.routine)
+          Text("FITNESS STUDIO")
+            .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+            .tracking(0.6)
+            .foregroundStyle(p.routine)
+        }
+
+        Text(String(format: "%.1f km", snap.safeWeeklyRunKm))
+          .font(.system(size: 24, weight: .heavy, design: .rounded))
+          .foregroundStyle(p.textPrimary)
+          .dotaroNumericTransition()
+
+        Text("\(snap.safeWeeklyWorkouts) sessions this week")
+          .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+          .foregroundStyle(p.textMuted)
+          .dotaroNumericTransition()
+
+        Spacer(minLength: 0)
+
+        HStack(spacing: 6) {
+          Image(systemName: "dumbbell.fill")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(p.schedule)
+          Text("Next: \(snap.safeNextSplitName)")
+            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+            .foregroundStyle(p.textPrimary)
+            .lineLimit(1)
+        }
+        Text("\(snap.safeLatestPrSummary) · \(snap.safeLastSleepLabel)")
+          .font(.system(size: 10.5, weight: .medium, design: .rounded))
+          .foregroundStyle(p.textMuted)
+          .lineLimit(1)
+      }
+      .padding(14)
+      .dotaroWidgetBackground {
+        LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+      }
+      .widgetURL(URL(string: "dotaro://fitness"))
     }
-    .padding(14)
-    .dotaroWidgetBackground {
-      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-    .widgetURL(URL(string: "dotaro://fitness"))
   }
 }
 
@@ -854,8 +1257,8 @@ struct DotaroFitnessWidget: Widget {
       DotaroFitnessWidgetView(entry: entry)
     }
     .configurationDisplayName("Gym & Morning Run")
-    .description("Weekly running kilometers, workout count, and your next gym split.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .description("Weekly run km ring, workout count, next gym split & sleep on Home or Lock Screen.")
+    .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
   }
 }
 
@@ -866,17 +1269,6 @@ struct DotaroMindWidgetView: View {
   @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme
   let entry: DotaroWidgetEntry
-
-  private func moodColor(_ key: String) -> Color {
-    switch key {
-    case "radiant": return Color(red: 0.92, green: 0.72, blue: 0.35)
-    case "calm": return Color(red: 0.18, green: 0.66, blue: 0.50)
-    case "steady": return Color(red: 0.40, green: 0.38, blue: 0.91)
-    case "foggy": return Color(red: 0.58, green: 0.58, blue: 0.67)
-    case "drained": return Color(red: 0.93, green: 0.39, blue: 0.33)
-    default: return Color.gray.opacity(0.28)
-    }
-  }
 
   var body: some View {
     let p = DotaroPalette(isDark: colorScheme == .dark)
@@ -898,6 +1290,7 @@ struct DotaroMindWidgetView: View {
           .font(.system(size: 10.5, weight: .heavy, design: .rounded))
           .tracking(0.6)
           .foregroundStyle(p.accent)
+          .dotaroNumericTransition()
         Spacer()
         Text("\(snap.safeKilnCount)/6 Kiln")
           .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -911,7 +1304,7 @@ struct DotaroMindWidgetView: View {
       HStack(spacing: 6) {
         ForEach(Array(snap.safeMoodWeek.enumerated()), id: \.offset) { _, key in
           Circle()
-            .fill(moodColor(key))
+            .fill(p.moodColor(key))
             .frame(width: 12, height: 12)
         }
       }
@@ -930,7 +1323,7 @@ struct DotaroMindWidgetView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .background(moodColor(item.0), in: Capsule())
+                .background(p.moodColor(item.0), in: Capsule())
             }
             .buttonStyle(.plain)
           }
@@ -960,64 +1353,95 @@ struct DotaroMindWidget: Widget {
   }
 }
 
-// MARK: - 8. Vault D-Day, Budget & Circle Birthday Widget
+// MARK: - 8. Vault D-Day, Budget & Bills Widget (Home Small/Medium + Lock Rectangular)
 
 @available(iOS 16.2, *)
 struct DotaroVaultWidgetView: View {
+  @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme
   let entry: DotaroWidgetEntry
 
   var body: some View {
-    let p = DotaroPalette(isDark: colorScheme == .dark)
     let snap = entry.snapshot
+    let budgetRatio = min(max(snap.safeTodaySpend / snap.safeDailyBudget, 0.0), 1.0)
 
-    VStack(alignment: .leading, spacing: 7) {
-      HStack(spacing: 5) {
-        Image(systemName: "wallet.pass.fill")
-          .font(.system(size: 11, weight: .bold))
-          .foregroundStyle(p.schedule)
-        Text("VAULT PULSE")
-          .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-          .tracking(0.6)
-          .foregroundStyle(p.schedule)
+    if family == .accessoryRectangular {
+      VStack(alignment: .leading, spacing: 2.5) {
+        HStack(spacing: 4) {
+          Image(systemName: "wallet.pass.fill")
+            .font(.system(size: 10, weight: .bold))
+          Text(String(format: "VAULT · %@%.0f/%@%.0f", snap.safeCurrency, snap.safeTodaySpend, snap.safeCurrency, snap.safeDailyBudget))
+            .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+            .dotaroNumericTransition()
+            .lineLimit(1)
+        }
+        .widgetAccentable()
+
+        Gauge(value: budgetRatio) {
+          EmptyView()
+        }
+        .gaugeStyle(.accessoryLinearCapacity)
+        .tint(.primary)
+
+        Text(snap.safeUnpaidBillsCount > 0 ? snap.safeNextBillSummary : "\(snap.safePinnedCountdownDays)d · \(snap.safePinnedCountdownTitle)")
+          .font(.system(size: 11.5, weight: .bold, design: .rounded))
+          .lineLimit(1)
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      .dotaroWidgetBackground { Color.clear }
+      .widgetURL(URL(string: "dotaro://vault"))
+    } else {
+      let p = DotaroPalette(isDark: colorScheme == .dark)
+      VStack(alignment: .leading, spacing: 7) {
+        HStack(spacing: 5) {
+          Image(systemName: "wallet.pass.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(p.schedule)
+          Text("VAULT PULSE")
+            .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+            .tracking(0.6)
+            .foregroundStyle(p.schedule)
+        }
 
-      Text("\(snap.safePinnedCountdownDays)d · \(snap.safePinnedCountdownTitle)")
-        .font(.system(size: 14, weight: .heavy, design: .rounded))
-        .foregroundStyle(p.textPrimary)
-        .lineLimit(1)
-
-      Text(String(format: "Spent %@%.0f / %@%.0f today", snap.safeCurrency, snap.safeTodaySpend, snap.safeCurrency, snap.safeDailyBudget))
-        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-        .foregroundStyle(p.textMuted)
-
-      Spacer(minLength: 0)
-
-      HStack(spacing: 5) {
-        Image(systemName: "creditcard.fill")
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(snap.safeUnpaidBillsCount > 0 ? p.deadline : p.routine)
-        Text(snap.safeNextBillSummary)
-          .font(.system(size: 11, weight: .bold, design: .rounded))
+        Text("\(snap.safePinnedCountdownDays)d · \(snap.safePinnedCountdownTitle)")
+          .font(.system(size: 14, weight: .heavy, design: .rounded))
           .foregroundStyle(p.textPrimary)
+          .dotaroNumericTransition()
           .lineLimit(1)
-      }
 
-      HStack(spacing: 5) {
-        Image(systemName: "gift.fill")
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(p.accent)
-        Text(snap.safeNextBirthdaySummary)
-          .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+        Text(String(format: "Spent %@%.0f / %@%.0f today", snap.safeCurrency, snap.safeTodaySpend, snap.safeCurrency, snap.safeDailyBudget))
+          .font(.system(size: 11.5, weight: .semibold, design: .rounded))
           .foregroundStyle(p.textMuted)
-          .lineLimit(1)
+          .dotaroNumericTransition()
+
+        Spacer(minLength: 0)
+
+        HStack(spacing: 5) {
+          Image(systemName: "creditcard.fill")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(snap.safeUnpaidBillsCount > 0 ? p.deadline : p.routine)
+          Text(snap.safeNextBillSummary)
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .foregroundStyle(p.textPrimary)
+            .lineLimit(1)
+        }
+
+        HStack(spacing: 5) {
+          Image(systemName: "gift.fill")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(p.accent)
+          Text(snap.safeNextBirthdaySummary)
+            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(p.textMuted)
+            .lineLimit(1)
+        }
       }
+      .padding(14)
+      .dotaroWidgetBackground {
+        LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+      }
+      .widgetURL(URL(string: "dotaro://vault"))
     }
-    .padding(14)
-    .dotaroWidgetBackground {
-      LinearGradient(colors: [p.bgTop, p.bgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-    .widgetURL(URL(string: "dotaro://vault"))
   }
 }
 
@@ -1030,7 +1454,7 @@ struct DotaroVaultWidget: Widget {
       DotaroVaultWidgetView(entry: entry)
     }
     .configurationDisplayName("Vault D-Day & Budget")
-    .description("Pinned countdown, daily spend budget, and upcoming Circle birthdays.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .description("Pinned countdown, daily budget bar, upcoming bills & Circle birthdays on Home or Lock Screen.")
+    .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
   }
 }
