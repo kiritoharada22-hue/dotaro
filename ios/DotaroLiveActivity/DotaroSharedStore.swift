@@ -140,6 +140,7 @@ public enum DotaroSharedStore {
   private static let pendingMoodKey = "dotaro_pending_mood_v3"
   private static let pendingStartRunKey = "dotaro_pending_start_run_v3"
   private static let pendingSleepCheckActionKey = "dotaro_pending_sleep_check_action_v3"
+  private static let pendingSleepCheckActionEpochMsKey = "dotaro_pending_sleep_check_action_epoch_ms_v3"
   private static let pendingDeepLinkKey = "dotaro_pending_deep_link_v3"
 
   public static func resolveAppGroupId() -> String {
@@ -355,6 +356,7 @@ public enum DotaroSharedStore {
   public static func setSleepCheckAction(_ action: String) {
     guard let defaults = sharedDefaults(), !action.isEmpty else { return }
     defaults.set(action, forKey: pendingSleepCheckActionKey)
+    defaults.set(Date().timeIntervalSince1970 * 1000.0, forKey: pendingSleepCheckActionEpochMsKey)
     defaults.synchronize()
   }
 
@@ -366,6 +368,17 @@ public enum DotaroSharedStore {
       defaults.synchronize()
     }
     return val
+  }
+
+  public static func drainSleepCheckActionTimestampMs() -> Double? {
+    guard let defaults = sharedDefaults() else { return nil }
+    let ts = defaults.double(forKey: pendingSleepCheckActionEpochMsKey)
+    if ts > 0 {
+      defaults.removeObject(forKey: pendingSleepCheckActionEpochMsKey)
+      defaults.synchronize()
+      return ts
+    }
+    return nil
   }
 
   public static func setPendingDeepLink(_ route: String) {

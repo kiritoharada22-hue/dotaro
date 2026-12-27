@@ -98,7 +98,7 @@ import WidgetKit
       } else if lower.contains("sidestore") || lower.contains("refresh dotaro") {
         badge = "SIDESTORE"
         accent = "amber"
-        kind = "alert"
+        kind = "sidestore"
       } else if lower.contains("due") || lower.contains("deadline") {
         badge = "DEADLINE"
         accent = "terracotta"
@@ -128,7 +128,7 @@ import WidgetKit
           // Only elevate if not interrupting an active GPS run, Gym rest, or Focus session
           let activeKind = existing.content.state.kind
           let replaceable: Set<String> = [
-            "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "pinned"
+            "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "sidestore", "pinned"
           ]
           if replaceable.contains(activeKind) {
             await existing.update(activityContent)
@@ -434,6 +434,9 @@ import WidgetKit
       }
       if let sleepAction = DotaroSharedStore.drainSleepCheckAction() {
         payload["sleepCheckAction"] = sleepAction
+      }
+      if let sleepActionMs = DotaroSharedStore.drainSleepCheckActionTimestampMs() {
+        payload["sleepCheckActionEpochMs"] = sleepActionMs
       }
       if let deepLink = DotaroSharedStore.drainPendingDeepLink() {
         payload["deepLink"] = deepLink

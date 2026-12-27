@@ -448,7 +448,14 @@ class NotificationService {
 
     candidates.sort((a, b) => a.fireAt.compareTo(b.fireAt));
     if (candidates.length > maxSlots) {
-      return candidates.sublist(0, maxSlots);
+      // Never evict critical SideStore refresh alerts when high-volume schedules
+      // or hydration nudges fill the first 60 chronological slots!
+      final protected = candidates.where((c) => c.kind == 'sidestore').toList();
+      final regular = candidates.where((c) => c.kind != 'sidestore').toList();
+      final regularBudget = (maxSlots - protected.length).clamp(0, maxSlots);
+      final kept = [...regular.take(regularBudget), ...protected]
+        ..sort((a, b) => a.fireAt.compareTo(b.fireAt));
+      return kept.take(maxSlots).toList();
     }
     return candidates;
   }

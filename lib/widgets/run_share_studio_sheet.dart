@@ -23,6 +23,26 @@ import 'clay_glass.dart';
 const MethodChannel _mediaExportChannel =
     MethodChannel('app.dotaro/media_export');
 
+/// Offloads CPU-heavy GIF color quantization & LZW compression off the main UI isolate.
+Uint8List? _encodeGifIsolate(Map<String, dynamic> payload) {
+  final width = payload['width'] as int;
+  final height = payload['height'] as int;
+  final durationCs = payload['durationCs'] as int;
+  final rawFrames = payload['frames'] as List<Uint8List>;
+  final encoder = img.GifEncoder(repeat: 0, samplingFactor: 10);
+  for (final rgba in rawFrames) {
+    final frame = img.Image.fromBytes(
+      width: width,
+      height: height,
+      bytes: rgba.buffer,
+      numChannels: 4,
+      order: img.ChannelOrder.rgba,
+    );
+    encoder.addFrame(frame, duration: durationCs);
+  }
+  return encoder.finish();
+}
+
 /// Strava-beating Share Run Studio:
 /// 1. `Motion` — live moving glowing orb + comet trail + KM shockwave ripples +
 ///    rolling stats + Dotaro watermark -> exports native 30fps `.mp4` (iOS
@@ -70,8 +90,17 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
 
   int _tab = 0; // 0 = Motion, 1 = Map Card, 2 = Sticker
   late int _mapStyle; // 0 = Terrain, 1 = Clean, 2 = Sat
+  DateTime _mapStyleChangedAt = DateTime.now();
   bool _exporting = false;
   String? _statusMsg;
+
+  Future<void> _waitForTilesIfStyleRecentlyChanged() async {
+    final elapsedMs =
+        DateTime.now().difference(_mapStyleChangedAt).inMilliseconds;
+    if (elapsedMs < 950) {
+      await Future<void>.delayed(Duration(milliseconds: 950 - elapsedMs));
+    }
+  }
 
   List<LatLng> get _latLngs =>
       widget.run.points.map((pt) => LatLng(pt.lat, pt.lng)).toList();
@@ -202,6 +231,9 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
           : 'Rendering HD Map Card...';
     });
     try {
+      if (!transparentSticker) {
+        await _waitForTilesIfStyleRecentlyChanged();
+      }
       final key = transparentSticker ? _stickerKey : _staticCardKey;
       final image = await _captureBoundaryImage(key, pixelRatio: 3.0);
       if (image == null) throw StateError('Could not capture card image');
@@ -263,11 +295,14 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
       const outH = 676;
       const canvasSize = Size(540, 676);
 
-      // Capture the clean Esri map backdrop once (scaled cleanly onto 540x675)
+      // Give freshly switched Esri map tiles a brief settle window before snapshotting
+      await _waitForTilesIfStyleRecentlyChanged();
+
+      // Capture the clean Esri map backdrop once (scaled cleanly onto 540x676)
       mapBg = await _captureBoundaryImage(_mapCaptureKey, pixelRatio: 2.0);
       logoImg = await _loadLogoUiImage();
 
-      // Project route coordinates onto our 540x675 canvas cleanly
+      // Project route coordinates onto our 540x676 canvas cleanly
       final mapBox =
           _mapCaptureKey.currentContext?.findRenderObject() as RenderBox?;
       final List<Offset> canvasPts;
@@ -282,9 +317,7 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
 
       final frameCount = useNativeMp4 ? 60 : 32;
       final fps = useNativeMp4 ? 20 : 12;
-      final gifEncoder = useNativeMp4
-          ? null
-          : img.GifEncoder(repeat: 0, samplingFactor: 10);
+      final rawGifFrames = useNativeMp4 ? null : <Uint8List>[];
       final tempDir = !kIsWeb ? await getTemporaryDirectory() : null;
       final stamp = DateTime.now().millisecondsSinceEpoch;
 
@@ -328,15 +361,8 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
           final bd =
               await frameImg.toByteData(format: ui.ImageByteFormat.rawRgba);
           frameImg.dispose();
-          if (bd != null && gifEncoder != null) {
-            final converted = img.Image.fromBytes(
-              width: outW,
-              height: outH,
-              bytes: bd.buffer,
-              numChannels: 4,
-              order: img.ChannelOrder.rgba,
-            );
-            gifEncoder.addFrame(converted, duration: (100 / fps).round());
+          if (bd != null && rawGifFrames != null) {
+            rawGifFrames.add(Uint8List.fromList(bd.buffer.asUint8List()));
           }
         }
         // Yield every 4 frames so live progress paints smoothly without UI jank
@@ -379,8 +405,16 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
         }
       }
 
-      if (gifEncoder != null) {
-        final gifBytes = gifEncoder.finish();
+      if (rawGifFrames != null && rawGifFrames.isNotEmpty) {
+        if (mounted) {
+          setState(() => _statusMsg = 'Encoding animated GIF...');
+        }
+        final gifBytes = await compute(_encodeGifIsolate, {
+          'width': outW,
+          'height': outH,
+          'durationCs': (100 / fps).round(),
+          'frames': rawGifFrames,
+        });
         if (gifBytes == null || gifBytes.isEmpty) {
           throw StateError('GIF encoding failed');
         }
@@ -405,7 +439,7 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
         } catch (_) {}
       }
       if (mounted) {
-        if (!_animCtrl.isAnimating) _animCtrl.repeat();
+        if (_tab == 0 && !_animCtrl.isAnimating) _animCtrl.repeat();
         setState(() {
           _exporting = false;
           _statusMsg = null;
@@ -593,6 +627,11 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
                         onTap: () {
                           SoundHaptics.tap();
                           setState(() => _tab = opt.$1);
+                          if (opt.$1 == 0) {
+                            if (!_animCtrl.isAnimating) _animCtrl.repeat();
+                          } else {
+                            if (_animCtrl.isAnimating) _animCtrl.stop();
+                          }
                         },
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
@@ -746,7 +785,10 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
                         color: stravaFlame,
                         onTap: () {
                           SoundHaptics.tap();
-                          setState(() => _mapStyle = opt.$1);
+                          setState(() {
+                            _mapStyle = opt.$1;
+                            _mapStyleChangedAt = DateTime.now();
+                          });
                         },
                       ),
                     ),

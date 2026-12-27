@@ -16,9 +16,9 @@ class LiveActivityService {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   /// Registers a live warm-resume handler for `dotaro://` URLs pushed directly
-  /// by iOS `SceneDelegate` / `AppDelegate` (eliminates UserDefaults race on iOS 16–18!).
+  /// by iOS `SceneDelegate` / `AppDelegate` and Android `MainActivity`.
   static void setDeepLinkHandler(void Function(String host)? handler) {
-    if (!_isIosDevice) return;
+    if (kIsWeb) return;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onDeepLink') {
         final host = call.arguments as String?;
@@ -166,6 +166,33 @@ class LiveActivityService {
     }
   }
 
+  static Future<bool> startOrUpdateHiit({
+    required bool inWork,
+    required int currentRound,
+    required int totalRounds,
+    required DateTime startedAt,
+    required DateTime endsAt,
+    required bool isPaused,
+    required int remainingSeconds,
+  }) async {
+    if (!_isIosDevice) return false;
+    try {
+      return await _channel.invokeMethod<bool>('startOrUpdate', {
+            'title': '${inWork ? 'WORK' : 'REST'} · Round $currentRound/$totalRounds',
+            'badge': inWork ? 'HIIT WORK' : 'HIIT REST',
+            'accent': inWork ? 'terracotta' : 'sage',
+            'kind': 'hiit',
+            'startEpochMs': startedAt.millisecondsSinceEpoch.toDouble(),
+            'endEpochMs': endsAt.millisecondsSinceEpoch.toDouble(),
+            'isPaused': isPaused,
+            'pausedRemainingSeconds': remainingSeconds,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> startOrUpdateMorningRun({
     required String title,
     required double distanceKm,
@@ -297,7 +324,7 @@ class LiveActivityService {
   /// (ToggleRoutineIntent) and Siri Shortcuts / Action Button (AddDotToInboxIntent,
   /// StartDotaroFocusIntent) into the shared App Group container.
   static Future<Map<String, dynamic>> drainPendingNativeActions() async {
-    if (!_isIosDevice) return const {};
+    if (kIsWeb) return const {};
     try {
       final raw = await _channel
           .invokeMapMethod<String, dynamic>('drainPendingNativeActions');

@@ -1590,8 +1590,227 @@ void main() {
       final shareSheet = File('lib/widgets/run_share_studio_sheet.dart').readAsStringSync();
       expect(shareSheet, contains('const outH = 676;'));
       expect(shareSheet, contains('sharePositionOrigin'));
+      expect(shareSheet, contains('_encodeGifIsolate'));
       final songResolver = File('lib/services/song_resolver_service.dart').readAsStringSync();
       expect(songResolver, contains('getHttpLiveStreamUrl'));
+    });
+
+    test('QA Audit Full Hardening — Auto-Sleep no double-log/resurrection, 2-way Bill Sync, anti-farming Clay, Days 29-31, SideStore 60-slot protection, HIIT & full CRUD', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final los = ctrl.lifeOs;
+
+      // 1A. Auto-Sleep Wake Up from Dynamic Island uses exact wake timestamp & NEVER double-logs!
+      final bedtime = DateTime(2026, 12, 27, 23, 0);
+      final wakeTapAt = DateTime(2026, 12, 28, 6, 30); // 7.5h sleep
+      final appOpenedAt = DateTime(2026, 12, 28, 8, 0); // 1.5h later
+      await los.onAppPaused(bedtime);
+      final clayBeforeWake = los.clayDrops;
+      await los.applyNativeWidgetActions({
+        'sleepCheckAction': 'wake_up',
+        'sleepCheckActionEpochMs': wakeTapAt.millisecondsSinceEpoch.toDouble(),
+      });
+      await los.reconcileIdleSessionOnResume(appOpenedAt);
+      expect(los.sleepLogs.length, 1);
+      expect(los.sleepLogs.first.autoDetected, isFalse);
+      expect(los.sleepLogs.first.hours, closeTo(7.5, 0.05));
+      expect(los.clayDrops, clayBeforeWake + 12); // Exactly ONE +12 Clay award!
+
+      // 1B. Cancelled Sleep Check-In NEVER resurrects as fake sleep hours later
+      // AND never re-spams the check-in when locking again later that night!
+      await los.deleteSleepEntry(los.sleepLogs.first.dateKey);
+      expect(los.sleepLogs, isEmpty);
+      await los.onAppPaused(bedtime);
+      await los.applyNativeWidgetActions({
+        'sleepCheckAction': 'cancelled',
+        'sleepCheckActionEpochMs':
+            bedtime.add(const Duration(minutes: 5)).millisecondsSinceEpoch.toDouble(),
+      });
+      await los.onAppPaused(bedtime.add(const Duration(minutes: 20)));
+      expect(los.activeIdleSession, isNull); // Respected "I'm Still Awake"!
+      await los.reconcileIdleSessionOnResume(DateTime(2026, 12, 28, 4, 0));
+      expect(los.sleepLogs, isEmpty);
+
+      // 2. Two-Way Synced Bill Deadline: completing from Today marks Vault bill paid & logs expense!
+      final linkedDeadline = TempoItemModel(
+        id: 'bill-deadline-1',
+        type: ItemType.deadline,
+        title: 'Pay Rent (\$1200)',
+        dueAt: DateTime(2026, 12, 30, 18, 0),
+        priority: ItemPriority.high,
+        repeatRule: const RepeatRule(frequency: RepeatFrequency.monthly),
+        updatedAt: DateTime(2026, 12, 27),
+      );
+      await ctrl.saveItem(linkedDeadline);
+      await los.addBillDeadline(
+        title: 'Rent',
+        amount: 1200,
+        dueDate: DateTime(2026, 12, 30, 18, 0),
+        recurringMonthly: true,
+        linkedDeadlineId: linkedDeadline.id,
+      );
+      await ctrl.setItemDoneExplicit(linkedDeadline, done: true);
+      expect(los.expenses.length, 1);
+      expect(los.expenses.first.amount, 1200);
+      expect(los.bills.first.dueDate.month, 1); // Rolled to Jan!
+      expect(los.bills.first.dueDate.year, 2027);
+
+      // 3. Anti-Farming Clay Drops across Journal, Sleep, Milestones, Care, Jars, Circle & Weekly Review!
+      final clay0 = los.clayDrops;
+      await los.logJournal(mood: MoodLevel.calm, reflection: 'First');
+      await los.logJournal(mood: MoodLevel.radiant, reflection: 'Edit 1');
+      await los.logJournal(mood: MoodLevel.steady, reflection: 'Edit 2');
+      expect(los.clayDrops, clay0 + 10); // Awarded ONCE!
+
+      final clay1 = los.clayDrops;
+      await los.logSleep(hours: 7.0, quality: 4);
+      await los.logSleep(hours: 7.5, quality: 5);
+      expect(los.clayDrops, clay1 + 8); // Awarded ONCE!
+
+      await los.addGoal(
+        title: 'Ship v3',
+        pillar: LifePillar.work,
+        milestoneTitles: const ['QA Clean'],
+      );
+      final g = los.goals.first;
+      final m = g.milestones.first;
+      final clay2 = los.clayDrops;
+      await los.toggleGoalMilestone(g.id, m.id); // done (+10)
+      await los.toggleGoalMilestone(g.id, m.id); // undone
+      await los.toggleGoalMilestone(g.id, m.id); // done again (+0!)
+      expect(los.clayDrops, clay2 + 10);
+
+      await los.addCareItem('Creatine', isMorning: true);
+      final careId = los.careItems.first.id;
+      final clay3 = los.clayDrops;
+      await los.toggleCareItem(careId);
+      await los.toggleCareItem(careId);
+      await los.toggleCareItem(careId);
+      expect(los.clayDrops, clay3 + 4);
+
+      await los.addSavingsJar('Camera', 1000);
+      final jarId = los.savingsJars.first.id;
+      final clay4 = los.clayDrops;
+      await los.topUpSavingsJar(jarId, 50);
+      await los.topUpSavingsJar(jarId, -50);
+      await los.topUpSavingsJar(jarId, 50);
+      expect(los.clayDrops, clay4 + 6);
+
+      await los.addCirclePerson(name: 'Sora', month: 2, day: 29, giftIdeas: 'Tea');
+      await los.addCirclePerson(name: 'Ren', month: 1, day: 31);
+      expect(los.circlePeople[0].birthdayDay, 29);
+      expect(los.circlePeople[1].birthdayDay, 31);
+      expect(los.circlePeople[0].daysUntilBirthday(DateTime(2026, 2, 1)), 27);
+      final clay5 = los.clayDrops;
+      await los.markCaughtUp(los.circlePeople[0].id);
+      await los.markCaughtUp(los.circlePeople[0].id);
+      expect(los.clayDrops, clay5 + 8);
+
+      final clay6 = los.clayDrops;
+      await los.markWeeklyReviewDone();
+      await los.markWeeklyReviewDone();
+      expect(los.clayDrops, clay6 + 30);
+
+      // 4. Subscriptions support billing day 31 safely across shorter months
+      await los.addSubscription(name: 'Cloud', amount: 9.99, billingDay: 31);
+      expect(los.subscriptions.first.billingDay, 31);
+      expect(
+        los.subscriptions.first.daysUntilRenewal(DateTime(2026, 2, 1)),
+        27, // Feb 28 in 2026
+      );
+
+      // 5. SideStore 6-Day reminder NEVER evicted by 60-slot cap!
+      final now = DateTime(2026, 12, 27, 8, 0);
+      final flood = List.generate(
+        80,
+        (i) => PlannedReminder(
+          id: 'flood_$i',
+          itemId: 'item_$i',
+          notificationId: 1000 + i,
+          fireAt: now.add(Duration(hours: i + 1)),
+          kind: 'schedule',
+          title: 'Flood $i',
+          body: 'Test',
+          urgent: false,
+        ),
+      );
+      final sideStoreAlert = PlannedReminder(
+        id: 'life_sidestore_test',
+        itemId: 'today:flow',
+        notificationId: 99991,
+        fireAt: now.add(const Duration(days: 6)),
+        kind: 'sidestore',
+        title: 'Refresh Dotaro in SideStore Today',
+        body: 'Day 6 of 7',
+        urgent: true,
+      );
+      final capped = NotificationService.planUpcomingReminders(
+        items: const [],
+        settings: const AppSettings(
+          morningSummaryEnabled: false,
+          eveningSummaryEnabled: false,
+        ),
+        extraReminders: [...flood, sideStoreAlert],
+        now: now,
+      );
+      expect(capped.length, NotificationService.maxPendingSlots);
+      expect(capped.any((r) => r.kind == 'sidestore'), isTrue);
+
+      // 6. Customize Your OS snaps off a hidden active subtab cleanly
+      los.navigateTo(DotaroWorld.vault, subtab: 'Tools');
+      expect(los.activeSubtabFor(DotaroWorld.vault), 'Tools');
+      await los.toggleSubtabHidden(DotaroWorld.vault, 'Tools');
+      expect(los.activeSubtabFor(DotaroWorld.vault), 'Notes');
+
+      // 7. Controller-owned HIIT timer + full CRUD mutations
+      los.setHiitPreset(workSec: 20, restSec: 10, rounds: 4);
+      los.toggleHiit();
+      expect(los.hiitRunning, isTrue);
+      expect(los.hiitActive, isTrue);
+      los.resetHiit();
+      expect(los.hiitActive, isFalse);
+
+      await los.addNote(title: 'Pack', body: 'Initial');
+      await los.updateNote(los.notes.first.copyWith(title: 'Pack Updated'));
+      expect(los.notes.first.title, 'Pack Updated');
+      await los.deleteSavingsJar(jarId);
+      expect(los.savingsJars, isEmpty);
+      await los.addShelfItem(title: 'Dune', category: ShelfCategory.book, total: 500);
+      await los.deleteShelfItem(los.shelfItems.first.id);
+      expect(los.shelfItems, isEmpty);
+      await los.deleteCirclePerson(los.circlePeople.first.id);
+      expect(los.circlePeople.length, 1);
+      await los.addPersonalReward('Matcha', 40);
+      await los.deletePersonalReward(los.personalRewards.first.id);
+      expect(los.personalRewards, isEmpty);
+      await los.addGratitude('Sunlight');
+      await los.deleteGratitude(los.gratitudeJar.first.id);
+      expect(los.gratitudeJar, isEmpty);
+      await los.deleteCareItem(careId);
+      expect(los.careItems, isEmpty);
+
+      // 8. Native iOS & Android v3.1 QA audit checks
+      final storeSwift =
+          File('ios/DotaroLiveActivity/DotaroSharedStore.swift').readAsStringSync();
+      expect(storeSwift, contains('drainSleepCheckActionTimestampMs'));
+      final liveSwift = File(
+        'ios/DotaroLiveActivity/DotaroLiveActivityWidget.swift',
+      ).readAsStringSync();
+      expect(liveSwift, contains('"sidestore"'));
+      expect(liveSwift, contains('"hiit"'));
+      final mainKt = File(
+        'android/app/src/main/kotlin/app/tempo/tempo/MainActivity.kt',
+      ).readAsStringSync();
+      expect(mainKt, contains('onNewIntent'));
+      expect(mainKt, contains('onDeepLink'));
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('android:scheme="dotaro"'));
     });
   });
 }

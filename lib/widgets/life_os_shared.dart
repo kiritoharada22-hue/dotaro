@@ -482,6 +482,7 @@ class _AllToolsBentoSheetState extends State<AllToolsBentoSheet> {
         tags: 'tools decision spinner coin bill tip split world clock unit converter',
       ),
     ].where((t) {
+      if (!los.isSubtabVisible(t.world, t.sub)) return false;
       if (q.isEmpty) return true;
       return '${t.title} ${t.stat} ${t.tags}'.toLowerCase().contains(q);
     }).toList();

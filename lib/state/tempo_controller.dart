@@ -685,6 +685,7 @@ class TempoController extends ChangeNotifier {
     if (focusRunning ||
         lifeOs.runActive ||
         lifeOs.hasActiveGymRest ||
+        lifeOs.hiitActive ||
         lifeOs.activeRitual != null ||
         lifeOs.activeIdleSession != null) {
       return;
@@ -703,6 +704,7 @@ class TempoController extends ChangeNotifier {
       'sleep' => ('BEDTIME', 'indigo', 'sleep_watch'),
       'study' => ('STUDY REVIEW', 'indigo', 'study'),
       'countdown' => ('D-DAY', 'terracotta', 'countdown'),
+      'sidestore' => ('SIDESTORE', 'terracotta', 'sidestore'),
       _ => (
           nextAlert.urgent ? 'UP NEXT · URGENT' : 'NEXT REMINDER',
           nextAlert.urgent ? 'terracotta' : 'indigo',
@@ -785,6 +787,7 @@ class TempoController extends ChangeNotifier {
     await _restoreFocusState(prefs);
     await _drainBackgroundNotificationActions();
     await _reconcileNativeIosActions();
+    await lifeOs.reconcileIdleSessionOnResume();
     final launchAction = await notifications.getInitialLaunchAction();
     if (launchAction != null) {
       await _handleNotificationAction(launchAction.$1, launchAction.$2);
@@ -1412,10 +1415,21 @@ class TempoController extends ChangeNotifier {
     TempoItemModel item, {
     required bool done,
     DateTime? day,
+    bool skipLinkedBillSync = false,
   }) async {
     final targetDay = day ?? DateTime.now();
     final key = RepeatEngine.dateKey(targetDay);
     final now = DateTime.now();
+
+    Future<void> syncLinkedBillIfNeeded() async {
+      if (!done || skipLinkedBillSync || item.type != ItemType.deadline) return;
+      final linkedBill = lifeOs.unpaidBillsSorted
+          .where((b) => b.linkedDeadlineId == item.id)
+          .firstOrNull;
+      if (linkedBill != null) {
+        await lifeOs.markBillPaid(linkedBill.id);
+      }
+    }
 
     // Recurring Deadline: record completion & advance dueAt to next occurrence!
     if (done &&
@@ -1447,6 +1461,7 @@ class TempoController extends ChangeNotifier {
             clearSnoozedUntil: true,
           ),
         );
+        await syncLinkedBillIfNeeded();
         return;
       }
     }
@@ -1485,6 +1500,7 @@ class TempoController extends ChangeNotifier {
           updatedAt: now,
         ),
       );
+      await syncLinkedBillIfNeeded();
     }
   }
 

@@ -103,9 +103,6 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
             (isThisLink && audio.shouldUseInlineWebView) ||
             (kIsWeb && !parsed.isDirectAudio);
         final dur = isThisLink ? audio.durationSeconds : 0.0;
-        final pos = isThisLink
-            ? audio.positionSeconds.clamp(0.0, dur > 0 ? dur : 1.0)
-            : 0.0;
         final displayTitle =
             (isThisLink && audio.activeTitle.isNotEmpty)
                 ? audio.activeTitle
@@ -246,42 +243,52 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ] else ...[
-                // Live Scrubber Bar (when track has duration)
+                // Live Scrubber Bar (scoped to positionNotifier -> 0 full-tree rebuilds!)
                 if (dur > 1.0) ...[
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3.5,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6,
-                      ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 12,
-                      ),
-                    ),
-                    child: Slider(
-                      value: pos.clamp(0.0, dur),
-                      min: 0.0,
-                      max: dur,
-                      activeColor: accent,
-                      inactiveColor: p.clayBorder,
-                      onChanged: (v) => audio.seekTo(v),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          RunRouteService.formatDuration(pos.round()),
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                        Text(
-                          RunRouteService.formatDuration(dur.round()),
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                      ],
-                    ),
+                  ValueListenableBuilder<double>(
+                    valueListenable: audio.positionNotifier,
+                    builder: (context, rawPos, _) {
+                      final pos = isThisLink ? rawPos.clamp(0.0, dur) : 0.0;
+                      return Column(
+                        children: [
+                          SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3.5,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 6,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 12,
+                              ),
+                            ),
+                            child: Slider(
+                              value: pos,
+                              min: 0.0,
+                              max: dur,
+                              activeColor: accent,
+                              inactiveColor: p.clayBorder,
+                              onChanged: (v) => audio.seekTo(v),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  RunRouteService.formatDuration(pos.round()),
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                ),
+                                Text(
+                                  RunRouteService.formatDuration(dur.round()),
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 6),
                 ],

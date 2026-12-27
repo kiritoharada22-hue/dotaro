@@ -514,7 +514,9 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
+    });
     if (title != null && title.isNotEmpty) {
       setState(() => _subtasks.add(Subtask(id: _uuid.v4(), title: title)));
     }
@@ -568,6 +570,10 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         );
       });
     }
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      titleCtrl.dispose();
+      minsCtrl.dispose();
+    });
   }
 
   Future<void> _addLinkDialog() async {
@@ -616,6 +622,10 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         );
       });
     }
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      labelCtrl.dispose();
+      urlCtrl.dispose();
+    });
   }
 
   Future<void> _pickAttachment() async {
@@ -759,6 +769,12 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
         );
       });
     }
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      labelCtrl.dispose();
+      latCtrl.dispose();
+      lngCtrl.dispose();
+      radCtrl.dispose();
+    });
   }
 
   String _assetForType(ItemType t) => switch (t) {

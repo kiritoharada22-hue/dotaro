@@ -45,7 +45,25 @@ class LifeOsController extends ChangeNotifier {
     DotaroWorld.vault: 'Notes',
   };
 
-  String activeSubtabFor(DotaroWorld w) => _activeSubtabs[w] ?? '';
+  static const Map<DotaroWorld, List<String>> worldSubtabs = {
+    DotaroWorld.today: ['Flow', 'Inbox'],
+    DotaroWorld.plan: ['Calendar', 'Matrix', 'Goals', 'Library'],
+    DotaroWorld.focus: ['Timer', 'Audio', 'Rituals', 'Study', 'Desk'],
+    DotaroWorld.life: ['Fitness', 'Fuel', 'Rhythm', 'Rest'],
+    DotaroWorld.mind: ['Journal', 'Calm', 'Kiln'],
+    DotaroWorld.vault: ['Notes', 'Money', 'Shelf', 'Circle', 'Tools'],
+  };
+
+  String activeSubtabFor(DotaroWorld w) {
+    final all = worldSubtabs[w] ?? const <String>[];
+    final current = _activeSubtabs[w] ?? (all.isNotEmpty ? all.first : '');
+    if (all.isEmpty) return current;
+    if (all.contains(current) && isSubtabVisible(w, current)) {
+      return current;
+    }
+    final firstVisible = all.where((s) => isSubtabVisible(w, s)).firstOrNull;
+    return firstVisible ?? all.first;
+  }
 
   void navigateTo(DotaroWorld world, {String? subtab}) {
     final changedWorld = activeWorldNotifier.value != world;
@@ -146,6 +164,8 @@ class LifeOsController extends ChangeNotifier {
   DateTime? _lastActiveAt;
   DateTime? get lastActiveAt => _lastActiveAt;
 
+  DateTime? _sleepSuppressedUntil;
+
   SleepEntry? _recentAutoWakeEntry;
   SleepEntry? get recentAutoWakeEntry => _recentAutoWakeEntry;
 
@@ -153,6 +173,9 @@ class LifeOsController extends ChangeNotifier {
 
   List<CareTrayItem> _careItems = const [];
   List<CareTrayItem> get careItems => _careItems;
+
+  Set<String> _awardedCareKeys = {};
+  Set<String> _awardedJarKeys = {};
 
   List<CleanStreakModel> _cleanStreaks = const [];
   List<CleanStreakModel> get cleanStreaks => _cleanStreaks;
@@ -263,6 +286,118 @@ class LifeOsController extends ChangeNotifier {
   String? get gymRestExerciseName => _gymRestExerciseName;
   int get gymRestRemainingSec => _gymRestRemainingSec;
   int get gymRestTotalSec => _gymRestTotalSec;
+
+  // 2B. Live HIIT Interval Timer (persists across tab & world switches!)
+  int _hiitWorkSec = 30;
+  int _hiitRestSec = 15;
+  int _hiitRounds = 8;
+  int _hiitCurrentRound = 1;
+  bool _hiitInWork = true;
+  int _hiitRemainingSec = 30;
+  bool _hiitRunning = false;
+  bool _hiitStarted = false;
+  Timer? _hiitTimer;
+
+  int get hiitWorkSec => _hiitWorkSec;
+  int get hiitRestSec => _hiitRestSec;
+  int get hiitRounds => _hiitRounds;
+  int get hiitCurrentRound => _hiitCurrentRound;
+  bool get hiitInWork => _hiitInWork;
+  int get hiitRemainingSec => _hiitRemainingSec;
+  bool get hiitRunning => _hiitRunning;
+  bool get hiitActive => _hiitRunning || _hiitStarted;
+
+  void setHiitPreset({
+    required int workSec,
+    required int restSec,
+    required int rounds,
+  }) {
+    if (_hiitRunning) return;
+    _hiitWorkSec = workSec.clamp(5, 300);
+    _hiitRestSec = restSec.clamp(5, 180);
+    _hiitRounds = rounds.clamp(1, 30);
+    _hiitCurrentRound = 1;
+    _hiitInWork = true;
+    _hiitRemainingSec = _hiitWorkSec;
+    _hiitStarted = false;
+    notifyListeners();
+  }
+
+  void toggleHiit() {
+    if (_hiitRunning) {
+      _hiitTimer?.cancel();
+      _hiitRunning = false;
+      _syncHiitDynamicIsland();
+      notifyListeners();
+      return;
+    }
+    _hiitRunning = true;
+    _hiitStarted = true;
+    _syncHiitDynamicIsland();
+    _hiitTimer?.cancel();
+    _hiitTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_hiitRunning) return;
+      if (_hiitRemainingSec > 1) {
+        _hiitRemainingSec--;
+        liveTickNotifier.value++;
+      } else if (_hiitInWork) {
+        SoundHaptics.tap();
+        _hiitInWork = false;
+        _hiitRemainingSec = _hiitRestSec;
+        _syncHiitDynamicIsland();
+        notifyListeners();
+      } else if (_hiitCurrentRound < _hiitRounds) {
+        SoundHaptics.checkDone();
+        _hiitCurrentRound++;
+        _hiitInWork = true;
+        _hiitRemainingSec = _hiitWorkSec;
+        _syncHiitDynamicIsland();
+        notifyListeners();
+      } else {
+        _hiitTimer?.cancel();
+        _hiitRunning = false;
+        _hiitStarted = false;
+        _hiitCurrentRound = 1;
+        _hiitInWork = true;
+        _hiitRemainingSec = _hiitWorkSec;
+        SoundHaptics.celebrate();
+        awardClay(15);
+        if (!_runActive && _activeRitual == null && !hasActiveGymRest) {
+          LiveActivityService.endAll();
+        }
+        notifyListeners();
+        _persist();
+      }
+    });
+    notifyListeners();
+  }
+
+  void resetHiit() {
+    _hiitTimer?.cancel();
+    _hiitRunning = false;
+    _hiitStarted = false;
+    _hiitCurrentRound = 1;
+    _hiitInWork = true;
+    _hiitRemainingSec = _hiitWorkSec;
+    if (!_runActive && _activeRitual == null && !hasActiveGymRest) {
+      LiveActivityService.endAll();
+    }
+    notifyListeners();
+  }
+
+  void _syncHiitDynamicIsland() {
+    if (!_hiitStarted) return;
+    final now = DateTime.now();
+    LiveActivityService.startOrUpdateHiit(
+      inWork: _hiitInWork,
+      currentRound: _hiitCurrentRound,
+      totalRounds: _hiitRounds,
+      startedAt: now,
+      endsAt: now.add(Duration(seconds: _hiitRemainingSec)),
+      isPaused: !_hiitRunning,
+      remainingSeconds: _hiitRemainingSec,
+    );
+  }
 
   // 3. Live GPS Morning Run + Continuous Wall-Clock Pace + Smart Route Recommender
   bool _runActive = false;
@@ -557,9 +692,12 @@ class LifeOsController extends ChangeNotifier {
     _customTrackers = const [];
     _activeIdleSession = null;
     _lastActiveAt = null;
+    _sleepSuppressedUntil = null;
     _recentAutoWakeEntry = null;
     _idleSessionTicker?.cancel();
     _careItems = const [];
+    _awardedCareKeys = {};
+    _awardedJarKeys = {};
     _cleanStreaks = const [];
     _journalEntries = const [];
     _gratitudeJar = const [];
@@ -591,6 +729,14 @@ class LifeOsController extends ChangeNotifier {
     _gymRestRemainingSec = 0;
     _gymRestTotalSec = 0;
     _gymRestExerciseName = null;
+
+    _hiitTimer?.cancel();
+    _hiitTimer = null;
+    _hiitRunning = false;
+    _hiitStarted = false;
+    _hiitCurrentRound = 1;
+    _hiitInWork = true;
+    _hiitRemainingSec = _hiitWorkSec;
 
     _runTickTimer?.cancel();
     _runTickTimer = null;
@@ -655,7 +801,10 @@ class LifeOsController extends ChangeNotifier {
         'customTrackers': _customTrackers.map((e) => e.toJson()).toList(),
         'activeIdleSession': _activeIdleSession?.toJson(),
         'lastActiveAt': _lastActiveAt?.toIso8601String(),
+        'sleepSuppressedUntil': _sleepSuppressedUntil?.toIso8601String(),
         'careItems': _careItems.map((e) => e.toJson()).toList(),
+        'awardedCareKeys': _awardedCareKeys.toList(),
+        'awardedJarKeys': _awardedJarKeys.toList(),
         'cleanStreaks': _cleanStreaks.map((e) => e.toJson()).toList(),
         'journalEntries': _journalEntries.map((e) => e.toJson()).toList(),
         'gratitudeJar': _gratitudeJar.map((e) => e.toJson()).toList(),
@@ -725,7 +874,16 @@ class LifeOsController extends ChangeNotifier {
     _lastActiveAt = m['lastActiveAt'] != null
         ? DateTime.tryParse(m['lastActiveAt'] as String)
         : null;
+    _sleepSuppressedUntil = m['sleepSuppressedUntil'] != null
+        ? DateTime.tryParse(m['sleepSuppressedUntil'] as String)
+        : null;
     _careItems = _readList(m['careItems'], CareTrayItem.fromJson);
+    _awardedCareKeys = (m['awardedCareKeys'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toSet();
+    _awardedJarKeys = (m['awardedJarKeys'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toSet();
     _cleanStreaks = _readList(m['cleanStreaks'], CleanStreakModel.fromJson);
     _journalEntries = _readList(m['journalEntries'], JournalEntry.fromJson);
     _gratitudeJar = _readList(m['gratitudeJar'], GratitudeEntry.fromJson);
@@ -808,7 +966,20 @@ class LifeOsController extends ChangeNotifier {
     } else {
       next.add(key);
     }
-    await updatePrefs(_prefs.copyWith(hiddenSubtabs: next));
+    _prefs = _prefs.copyWith(hiddenSubtabs: next);
+    // If the currently open subtab was just hidden, snap immediately to a visible tab!
+    if (_activeSubtabs[world] == subtab && next.contains(key)) {
+      final all = worldSubtabs[world] ?? const <String>[];
+      final fallback = all
+          .where((s) => !next.contains('${world.key}:$s'))
+          .firstOrNull;
+      if (fallback != null) {
+        _activeSubtabs[world] = fallback;
+      }
+    }
+    livingSkyNotifier.value = _prefs.livingSkyEnabled;
+    notifyListeners();
+    await _persist();
   }
 
   // =========================================================================
@@ -1087,7 +1258,10 @@ class LifeOsController extends ChangeNotifier {
         milestones: g.milestones.map((m) {
           if (m.id != milestoneId) return m;
           final next = !m.done;
-          if (next) awardClay(10);
+          if (next && !m.rewarded) {
+            awardClay(10);
+            return m.copyWith(done: next, rewarded: true);
+          }
           return m.copyWith(done: next);
         }).toList(),
       );
@@ -1171,6 +1345,13 @@ class LifeOsController extends ChangeNotifier {
         steps: steps,
       ),
     ];
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteRitual(String id) async {
+    if (_activeRitual?.id == id) stopRitual();
+    _rituals = _rituals.where((r) => r.id != id).toList();
     notifyListeners();
     await _persist();
   }
@@ -1403,6 +1584,23 @@ class LifeOsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void removeExerciseFromActiveWorkout(int exIdx) {
+    if (exIdx < 0 || exIdx >= _activeGymExercises.length) return;
+    _activeGymExercises = List<GymExerciseLog>.from(_activeGymExercises)
+      ..removeAt(exIdx);
+    notifyListeners();
+  }
+
+  void removeSetFromActiveExercise(int exIdx, int setIdx) {
+    if (exIdx < 0 || exIdx >= _activeGymExercises.length) return;
+    final ex = _activeGymExercises[exIdx];
+    if (ex.sets.length <= 1 || setIdx < 0 || setIdx >= ex.sets.length) return;
+    final nextSets = List<GymSetLog>.from(ex.sets)..removeAt(setIdx);
+    _activeGymExercises = List<GymExerciseLog>.from(_activeGymExercises)
+      ..[exIdx] = ex.copyWith(sets: nextSets);
+    notifyListeners();
+  }
+
   void startGymRestTimer(String exerciseName, int seconds) {
     _gymRestTimer?.cancel();
     _gymRestExerciseName = exerciseName;
@@ -1484,6 +1682,18 @@ class LifeOsController extends ChangeNotifier {
 
   Future<void> addCustomGymSplit(GymSplitTemplate split) async {
     _gymSplits = [..._gymSplits, split];
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteGymSplit(String id) async {
+    _gymSplits = _gymSplits.where((s) => s.id != id).toList();
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteGymSession(String id) async {
+    _gymHistory = _gymHistory.where((s) => s.id != id).toList();
     notifyListeners();
     await _persist();
   }
@@ -1845,6 +2055,12 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> deleteDrinkEntry(String id) async {
+    _drinks = _drinks.where((d) => d.id != id).toList();
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> logProtein({
     required String label,
     required int grams,
@@ -1866,6 +2082,12 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> deleteProteinEntry(String id) async {
+    _proteinLogs = _proteinLogs.where((p) => p.id != id).toList();
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> logSleep({
     required double hours,
     required int quality,
@@ -1875,6 +2097,7 @@ class LifeOsController extends ChangeNotifier {
     bool autoDetected = false,
   }) async {
     final tk = todayKey;
+    final isFirstToday = !_sleepLogs.any((s) => s.dateKey == tk);
     _sleepLogs = [
       ..._sleepLogs.where((s) => s.dateKey != tk),
       SleepEntry(
@@ -1887,7 +2110,16 @@ class LifeOsController extends ChangeNotifier {
         autoDetected: autoDetected,
       ),
     ];
-    awardClay(8);
+    if (isFirstToday) awardClay(8);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteSleepEntry(String dateKey) async {
+    _sleepLogs = _sleepLogs.where((s) => s.dateKey != dateKey).toList();
+    if (_recentAutoWakeEntry?.dateKey == dateKey) {
+      _recentAutoWakeEntry = null;
+    }
     notifyListeners();
     await _persist();
   }
@@ -1982,6 +2214,7 @@ class LifeOsController extends ChangeNotifier {
     DateTime? startedAt,
   }) async {
     final now = startedAt ?? DateTime.now();
+    if (!autoArmed) _sleepSuppressedUntil = null;
     final grace = graceSeconds ?? (_autoSleepConfig.confirmGraceMinutes * 60);
     final expires = startImmediatelyConfirmed
         ? null
@@ -2069,10 +2302,19 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
-  /// User tapped "I'm Awake / Cancel" — immediately discards check-in with 0 logged!
-  Future<void> cancelActiveIdleSession() async {
+  /// User tapped "I'm Awake / Cancel" — immediately discards check-in with 0 logged
+  /// AND suppresses overnight gap resurrection for that night when user explicitly cancelled!
+  Future<void> cancelActiveIdleSession({
+    DateTime? at,
+    bool suppressOvernightFallback = true,
+  }) async {
+    final clock = at ?? DateTime.now();
     _idleSessionTicker?.cancel();
     _activeIdleSession = null;
+    _lastActiveAt = clock;
+    if (suppressOvernightFallback) {
+      _sleepSuppressedUntil = clock.add(const Duration(hours: 8));
+    }
     await LiveActivityService.endAll();
     SoundHaptics.tap();
     notifyListeners();
@@ -2080,6 +2322,7 @@ class LifeOsController extends ChangeNotifier {
   }
 
   /// Finishes an active Sleep or Custom Tracker session and records exact duration!
+  /// Stamps `_lastActiveAt` so immediate post-resume reconciliation NEVER double-logs!
   Future<void> finishActiveIdleSession({
     int quality = 4,
     bool autoDetected = false,
@@ -2092,6 +2335,7 @@ class LifeOsController extends ChangeNotifier {
 
     _idleSessionTicker?.cancel();
     _activeIdleSession = null;
+    _lastActiveAt = wake;
     await LiveActivityService.endAll();
 
     if (s.isSleep) {
@@ -2139,7 +2383,13 @@ class LifeOsController extends ChangeNotifier {
     }
     final now = nowOverride ?? DateTime.now();
     _lastActiveAt = now;
+    final suppressed =
+        _sleepSuppressedUntil != null && now.isBefore(_sleepSuppressedUntil!);
+    final alreadyLoggedToday =
+        _sleepLogs.any((s) => s.dateKey == RepeatEngine.dateKey(now));
     if (_activeIdleSession == null &&
+        !suppressed &&
+        !alreadyLoggedToday &&
         _autoSleepConfig.enabled &&
         _autoSleepConfig.isInsideSleepWindow(now)) {
       // Automatically arm Dynamic Island "Are you sleeping?" check-in!
@@ -2164,12 +2414,15 @@ class LifeOsController extends ChangeNotifier {
 
     if (active != null) {
       // Quick app-switch / short lock before grace expiry -> user is awake!
+      // Don't suppress later bedtime tonight since they might sleep 20m later.
       if (active.autoArmed &&
           !active.confirmed &&
           active.checkExpiresAt != null &&
           now.isBefore(active.checkExpiresAt!)) {
-        await cancelActiveIdleSession();
-        _lastActiveAt = now;
+        await cancelActiveIdleSession(
+          at: now,
+          suppressOvernightFallback: false,
+        );
         return;
       }
 
@@ -2199,9 +2452,17 @@ class LifeOsController extends ChangeNotifier {
       return;
     }
 
-    // Fallback overnight unattended-phone gap check when app had no active session
+    // Fallback overnight unattended-phone gap check when app had no active session:
+    // NEVER overwrite a sleep entry already logged today, and NEVER resurrect
+    // sleep after the user explicitly tapped "I'm Still Awake" tonight!
+    final tk = RepeatEngine.dateKey(now);
+    final alreadyLoggedToday = _sleepLogs.any((s) => s.dateKey == tk);
+    final suppressed =
+        _sleepSuppressedUntil != null && now.isBefore(_sleepSuppressedUntil!);
     final last = _lastActiveAt;
-    if (last != null &&
+    if (!alreadyLoggedToday &&
+        !suppressed &&
+        last != null &&
         _autoSleepConfig.enabled &&
         _autoSleepConfig.isInsideSleepWindow(last)) {
       final gapMins = now.difference(last).inMinutes;
@@ -2254,6 +2515,7 @@ class LifeOsController extends ChangeNotifier {
 
   Future<void> toggleCareItem(String id) async {
     final tk = todayKey;
+    final rewardKey = '${id}_$tk';
     _careItems = _careItems.map((item) {
       if (item.id != id) return item;
       final nextKeys = List<String>.from(item.doneDateKeys);
@@ -2261,10 +2523,16 @@ class LifeOsController extends ChangeNotifier {
         nextKeys.remove(tk);
       } else {
         nextKeys.add(tk);
-        awardClay(4);
+        if (_awardedCareKeys.add(rewardKey)) {
+          awardClay(4);
+        }
       }
       return item.copyWith(doneDateKeys: nextKeys);
     }).toList();
+    // Keep awarded care keys tidy (max 200 recent entries)
+    if (_awardedCareKeys.length > 200) {
+      _awardedCareKeys = _awardedCareKeys.skip(_awardedCareKeys.length - 120).toSet();
+    }
     SoundHaptics.tap();
     notifyListeners();
     await _persist();
@@ -2276,6 +2544,12 @@ class LifeOsController extends ChangeNotifier {
       ..._careItems,
       CareTrayItem(id: _uuid.v4(), title: title.trim(), isMorning: isMorning),
     ];
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteCareItem(String id) async {
+    _careItems = _careItems.where((c) => c.id != id).toList();
     notifyListeners();
     await _persist();
   }
@@ -2303,6 +2577,12 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> deleteCleanStreak(String id) async {
+    _cleanStreaks = _cleanStreaks.where((c) => c.id != id).toList();
+    notifyListeners();
+    await _persist();
+  }
+
   // =========================================================================
   // MIND — JOURNAL, GRATITUDE JAR, KILN SANCTUARY & REWARDS
   // =========================================================================
@@ -2315,6 +2595,7 @@ class LifeOsController extends ChangeNotifier {
     String? dateKey,
   }) async {
     final dk = dateKey ?? todayKey;
+    final isFirstForDate = !_journalEntries.any((e) => e.dateKey == dk);
     final entry = JournalEntry(
       dateKey: dk,
       mood: mood,
@@ -2327,7 +2608,7 @@ class LifeOsController extends ChangeNotifier {
       entry,
       ..._journalEntries.where((e) => e.dateKey != dk),
     ];
-    awardClay(10);
+    if (isFirstForDate) awardClay(10);
     SoundHaptics.checkDone();
     notifyListeners();
     await _persist();
@@ -2340,6 +2621,12 @@ class LifeOsController extends ChangeNotifier {
       ..._gratitudeJar,
     ];
     awardClay(6);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteGratitude(String id) async {
+    _gratitudeJar = _gratitudeJar.where((g) => g.id != id).toList();
     notifyListeners();
     await _persist();
   }
@@ -2361,6 +2648,20 @@ class LifeOsController extends ChangeNotifier {
       ..._personalRewards,
       PersonalRewardItem(id: _uuid.v4(), title: title.trim(), cost: cost.clamp(5, 500)),
     ];
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> updatePersonalReward(PersonalRewardItem updated) async {
+    _personalRewards = _personalRewards
+        .map((r) => r.id == updated.id ? updated : r)
+        .toList();
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deletePersonalReward(String id) async {
+    _personalRewards = _personalRewards.where((r) => r.id != id).toList();
     notifyListeners();
     await _persist();
   }
@@ -2430,6 +2731,16 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> updateNote(PorcelainNote updated) async {
+    _notes = _notes
+        .map((n) => n.id == updated.id
+            ? updated.copyWith(updatedAt: DateTime.now())
+            : n)
+        .toList();
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> deleteNote(String noteId) async {
     _notes = _notes.where((n) => n.id != noteId).toList();
     notifyListeners();
@@ -2472,7 +2783,19 @@ class LifeOsController extends ChangeNotifier {
             ? j.copyWith(saved: (j.saved + delta).clamp(0.0, 999999.0))
             : j)
         .toList();
-    if (delta > 0) awardClay(6);
+    if (delta > 0 && _awardedJarKeys.add('${id}_$todayKey')) {
+      awardClay(6);
+      if (_awardedJarKeys.length > 200) {
+        _awardedJarKeys =
+            _awardedJarKeys.skip(_awardedJarKeys.length - 120).toSet();
+      }
+    }
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteSavingsJar(String id) async {
+    _savingsJars = _savingsJars.where((j) => j.id != id).toList();
     notifyListeners();
     await _persist();
   }
@@ -2489,7 +2812,7 @@ class LifeOsController extends ChangeNotifier {
         id: _uuid.v4(),
         name: name.trim(),
         amount: amount,
-        billingDay: billingDay.clamp(1, 28),
+        billingDay: billingDay.clamp(1, 31),
       ),
     ];
     notifyListeners();
@@ -2604,6 +2927,17 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> deleteShelfItem(String id) async {
+    if (_readingShelfItemId == id) {
+      _readingTimer?.cancel();
+      _readingShelfItemId = null;
+      _readingSessionSec = 0;
+    }
+    _shelfItems = _shelfItems.where((s) => s.id != id).toList();
+    notifyListeners();
+    await _persist();
+  }
+
   void startReadingSession(String shelfItemId) {
     _readingTimer?.cancel();
     _readingShelfItemId = shelfItemId;
@@ -2648,7 +2982,7 @@ class LifeOsController extends ChangeNotifier {
         id: _uuid.v4(),
         name: name.trim(),
         birthdayMonth: month.clamp(1, 12),
-        birthdayDay: day.clamp(1, 28),
+        birthdayDay: day.clamp(1, 31),
         giftIdeas: giftIdeas.trim(),
       ),
     ];
@@ -2656,11 +2990,34 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> updateCirclePerson(CirclePerson updated) async {
+    _circlePeople = _circlePeople
+        .map((p) => p.id == updated.id
+            ? updated.copyWith(
+                birthdayMonth: updated.birthdayMonth.clamp(1, 12),
+                birthdayDay: updated.birthdayDay.clamp(1, 31),
+              )
+            : p)
+        .toList();
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> deleteCirclePerson(String id) async {
+    _circlePeople = _circlePeople.where((p) => p.id != id).toList();
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> markCaughtUp(String id) async {
+    final tk = todayKey;
+    final match = _circlePeople.where((p) => p.id == id).firstOrNull;
+    final alreadyToday = match?.lastCaughtUp != null &&
+        RepeatEngine.dateKey(match!.lastCaughtUp!) == tk;
     _circlePeople = _circlePeople
         .map((p) => p.id == id ? p.copyWith(lastCaughtUp: DateTime.now()) : p)
         .toList();
-    awardClay(8);
+    if (!alreadyToday) awardClay(8);
     notifyListeners();
     await _persist();
   }
@@ -2675,7 +3032,9 @@ class LifeOsController extends ChangeNotifier {
   }
 
   Future<void> markWeeklyReviewDone() async {
-    awardClay(30);
+    if (_prefs.lastWeeklyReviewDateKey != todayKey) {
+      awardClay(30);
+    }
     await updatePrefs(_prefs.copyWith(lastWeeklyReviewDateKey: todayKey));
   }
 
@@ -3001,11 +3360,15 @@ class LifeOsController extends ChangeNotifier {
       changed = true;
     }
     final sleepAction = actions['sleepCheckAction'] as String?;
+    final sleepActionMs = (actions['sleepCheckActionEpochMs'] as num?)?.toDouble();
+    final actionTime = (sleepActionMs != null && sleepActionMs > 1_000_000_000_000)
+        ? DateTime.fromMillisecondsSinceEpoch(sleepActionMs.round())
+        : null;
     if (sleepAction == 'cancelled') {
-      await cancelActiveIdleSession();
+      await cancelActiveIdleSession(at: actionTime);
       changed = true;
     } else if (sleepAction == 'wake_up') {
-      await finishActiveIdleSession(autoDetected: false);
+      await finishActiveIdleSession(autoDetected: false, endedAt: actionTime);
       changed = true;
     } else if (sleepAction == 'confirmed') {
       await confirmActiveIdleSession();
@@ -3023,7 +3386,7 @@ class LifeOsController extends ChangeNotifier {
   /// their exact World & Subtab!
   void routeDeepLink(String host) {
     switch (host) {
-      case 'today' || 'pinned' || 'alert':
+      case 'today' || 'pinned' || 'alert' || 'sidestore':
         navigateTo(DotaroWorld.today, subtab: 'Flow');
       case 'plan':
         navigateTo(DotaroWorld.plan, subtab: 'Calendar');
@@ -3041,6 +3404,9 @@ class LifeOsController extends ChangeNotifier {
         navigateTo(DotaroWorld.life, subtab: 'Fuel');
       case 'run':
         _fitnessSegment = 1;
+        navigateTo(DotaroWorld.life, subtab: 'Fitness');
+      case 'hiit':
+        _fitnessSegment = 2;
         navigateTo(DotaroWorld.life, subtab: 'Fitness');
       case 'fitness' || 'gym_rest':
         _fitnessSegment = 0;
@@ -3064,6 +3430,7 @@ class LifeOsController extends ChangeNotifier {
     _ritualTimer?.cancel();
     _gymElapsedTimer?.cancel();
     _gymRestTimer?.cancel();
+    _hiitTimer?.cancel();
     _runTickTimer?.cancel();
     _readingTimer?.cancel();
     _idleSessionTicker?.cancel();

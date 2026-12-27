@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
 import '../domain/life_os_models.dart';
@@ -143,6 +144,17 @@ class _PorcelainNotesTab extends StatelessWidget {
                         ),
                         IconButton(
                           visualDensity: VisualDensity.compact,
+                          tooltip: 'Edit note',
+                          onPressed: () =>
+                              _openAddNoteDialog(context, existing: note),
+                          icon: Icon(
+                            LucideIcons.pencil,
+                            size: 15,
+                            color: p.textMuted,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
                           tooltip: note.pinned ? 'Unpin' : 'Pin',
                           onPressed: () => los.toggleNotePin(note.id),
                           icon: Icon(
@@ -246,71 +258,119 @@ class _PorcelainNotesTab extends StatelessWidget {
     );
   }
 
-  void _openAddNoteDialog(BuildContext context) {
-    final titleCtrl = TextEditingController();
-    final bodyCtrl = TextEditingController();
-    final checksCtrl = TextEditingController();
+  void _openAddNoteDialog(BuildContext context, {PorcelainNote? existing}) {
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final bodyCtrl = TextEditingController(text: existing?.body ?? '');
+    final checksCtrl = TextEditingController(
+      text: existing == null
+          ? ''
+          : existing.checklist.map((c) => c.text).join('\n'),
+    );
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Porcelain Note'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Title',
-                  hintText: 'Weekend Packing List',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'New Porcelain Note' : 'Edit Note'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Title',
+                    hintText: 'Weekend Packing List',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: bodyCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Notes (optional)',
+                const SizedBox(height: 10),
+                TextField(
+                  controller: bodyCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Notes (optional)',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: checksCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Checklist lines (one per line)',
-                  hintText: 'Passport\nRunning shoes\nCharger',
+                const SizedBox(height: 10),
+                TextField(
+                  controller: checksCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Checklist lines (one per line)',
+                    hintText: 'Passport\nRunning shoes\nCharger',
+                  ),
                 ),
-              ),
-            ],
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final lines = checksCtrl.text
+                    .split('\n')
+                    .map((s) => s.trim())
+                    .where((s) => s.isNotEmpty)
+                    .toList();
+                if (titleCtrl.text.trim().isEmpty &&
+                    bodyCtrl.text.trim().isEmpty &&
+                    lines.isEmpty) {
+                  setS(() => errorMsg = 'Enter a title, note, or checklist line.');
+                  return;
+                }
+                if (existing == null) {
+                  controller.lifeOs.addNote(
+                    title: titleCtrl.text,
+                    body: bodyCtrl.text,
+                    checklistLines: lines,
+                  );
+                } else {
+                  final prevDone = {
+                    for (final c in existing.checklist) c.text: c.done,
+                  };
+                  controller.lifeOs.updateNote(
+                    existing.copyWith(
+                      title: titleCtrl.text.trim().isEmpty
+                          ? 'Quick Note'
+                          : titleCtrl.text.trim(),
+                      body: bodyCtrl.text.trim(),
+                      checklist: lines
+                          .map((t) => NoteCheckLine(text: t, done: prevDone[t] ?? false))
+                          .toList(),
+                    ),
+                  );
+                }
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final lines = checksCtrl.text
-                  .split('\n')
-                  .map((s) => s.trim())
-                  .where((s) => s.isNotEmpty)
-                  .toList();
-              controller.lifeOs.addNote(
-                title: titleCtrl.text,
-                body: bodyCtrl.text,
-                checklistLines: lines,
-              );
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Save'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        bodyCtrl.dispose();
+        checksCtrl.dispose();
+      });
+    });
   }
 }
 
@@ -573,7 +633,11 @@ class _MoneySpacesTab extends StatelessWidget {
                                   .where((i) => i.id == paidBill!.linkedDeadlineId)
                                   .firstOrNull;
                               if (linked != null) {
-                                await controller.markItemDone(linked);
+                                await controller.setItemDoneExplicit(
+                                  linked,
+                                  done: true,
+                                  skipLinkedBillSync: true,
+                                );
                               }
                             }
                             if (context.mounted) {
@@ -817,6 +881,16 @@ class _MoneySpacesTab extends StatelessWidget {
                               .labelMedium
                               ?.copyWith(color: col, fontWeight: FontWeight.w800),
                         ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Delete jar',
+                          onPressed: () => los.deleteSavingsJar(jar.id),
+                          icon: Icon(
+                            LucideIcons.trash2,
+                            size: 14,
+                            color: p.textMuted,
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -830,7 +904,10 @@ class _MoneySpacesTab extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ClayChip(
                           label: '+${cur}10',
@@ -838,14 +915,25 @@ class _MoneySpacesTab extends StatelessWidget {
                           color: col,
                           onTap: () => los.topUpSavingsJar(jar.id, 10),
                         ),
-                        const SizedBox(width: 8),
                         ClayChip(
                           label: '+${cur}50',
                           selected: false,
                           color: col,
                           onTap: () => los.topUpSavingsJar(jar.id, 50),
                         ),
-                        const Spacer(),
+                        if (jar.saved > 0)
+                          ClayChip(
+                            label: '-${cur}10',
+                            selected: false,
+                            color: p.deadline,
+                            onTap: () => los.topUpSavingsJar(jar.id, -10),
+                          ),
+                        ClayChip(
+                          label: 'Custom',
+                          selected: false,
+                          color: p.textSecondary,
+                          onTap: () => _customJarAmountDialog(context, jar, cur),
+                        ),
                         Text(
                           '${(jar.progress * 100).round()}%',
                           style: Theme.of(context).textTheme.labelSmall,
@@ -939,6 +1027,7 @@ class _MoneySpacesTab extends StatelessWidget {
     final budgetCtrl =
         TextEditingController(text: los.prefs.dailyBudget.toStringAsFixed(0));
     var symbol = los.prefs.currencySymbol;
+    String? errorMsg;
     const symbols = ['\$', 'Rp', '€', '£', '¥', 'S\$', 'RM'];
     showDialog<void>(
       context: context,
@@ -956,6 +1045,17 @@ class _MoneySpacesTab extends StatelessWidget {
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Daily spend limit'),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Text('Currency', style: Theme.of(ctx).textTheme.labelMedium),
               const SizedBox(height: 6),
@@ -981,11 +1081,14 @@ class _MoneySpacesTab extends StatelessWidget {
             ),
             FilledButton(
               onPressed: () {
-                final nextBudget =
-                    double.tryParse(budgetCtrl.text.trim()) ?? los.prefs.dailyBudget;
+                final nextBudget = double.tryParse(budgetCtrl.text.trim());
+                if (nextBudget == null || nextBudget <= 0) {
+                  setS(() => errorMsg = 'Enter a daily budget > 0.');
+                  return;
+                }
                 los.updatePrefs(
                   los.prefs.copyWith(
-                    dailyBudget: nextBudget > 0 ? nextBudget : 45.0,
+                    dailyBudget: nextBudget,
                     currencySymbol: symbol,
                   ),
                 );
@@ -996,7 +1099,72 @@ class _MoneySpacesTab extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), budgetCtrl.dispose);
+    });
+  }
+
+  void _customJarAmountDialog(BuildContext context, SavingsJar jar, String cur) {
+    final amtCtrl = TextEditingController();
+    String? errorMsg;
+    showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Update "${jar.title}"'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: amtCtrl,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Amount ($cur · negative to withdraw)',
+                  hintText: 'e.g. 120 or -25',
+                ),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final delta = double.tryParse(amtCtrl.text.trim());
+                if (delta == null || delta == 0) {
+                  setS(() => errorMsg = 'Enter a non-zero amount.');
+                  return;
+                }
+                controller.lifeOs.topUpSavingsJar(jar.id, delta);
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), amtCtrl.dispose);
+    });
   }
 
   void _addBillDialog(BuildContext context) {
@@ -1285,102 +1453,155 @@ class _MoneySpacesTab extends StatelessWidget {
   void _addJarDialog(BuildContext context) {
     final titleCtrl = TextEditingController();
     final targetCtrl = TextEditingController(text: '500');
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Savings Jar'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Goal',
-                hintText: 'Kyoto Autumn Trip',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New Savings Jar'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Goal',
+                  hintText: 'Kyoto Autumn Trip',
+                ),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: targetCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Target amount'),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: targetCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Target amount'),
+            FilledButton(
+              onPressed: () {
+                final target = double.tryParse(targetCtrl.text.trim()) ?? 0;
+                if (titleCtrl.text.trim().isEmpty || target <= 0) {
+                  setS(() => errorMsg = 'Enter a jar name and target amount > 0.');
+                  return;
+                }
+                controller.lifeOs.addSavingsJar(titleCtrl.text, target);
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Create'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final target = double.tryParse(targetCtrl.text.trim()) ?? 0;
-              controller.lifeOs.addSavingsJar(titleCtrl.text, target);
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Create'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        targetCtrl.dispose();
+      });
+    });
   }
 
   void _addSubDialog(BuildContext context) {
     final nameCtrl = TextEditingController();
     final amtCtrl = TextEditingController();
     final dayCtrl = TextEditingController(text: '1');
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Subscription'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Service name'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add Subscription'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Service name'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: amtCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Monthly amount'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: dayCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Billing day (1-31)'),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: amtCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Monthly amount'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: dayCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Billing day (1-28)'),
+            FilledButton(
+              onPressed: () {
+                final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+                final day = int.tryParse(dayCtrl.text.trim()) ?? 0;
+                if (nameCtrl.text.trim().isEmpty || amt <= 0) {
+                  setS(() => errorMsg = 'Enter a service name and amount > 0.');
+                  return;
+                }
+                if (day < 1 || day > 31) {
+                  setS(() => errorMsg = 'Billing day must be between 1 and 31.');
+                  return;
+                }
+                controller.lifeOs.addSubscription(
+                  name: nameCtrl.text,
+                  amount: amt,
+                  billingDay: day,
+                );
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Add'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
-              final day = int.tryParse(dayCtrl.text.trim()) ?? 1;
-              controller.lifeOs.addSubscription(
-                name: nameCtrl.text,
-                amount: amt,
-                billingDay: day,
-              );
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Add'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        nameCtrl.dispose();
+        amtCtrl.dispose();
+        dayCtrl.dispose();
+      });
+    });
   }
 }
 
@@ -1583,6 +1804,27 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                           '${item.progress}/${item.total}$unit',
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Edit item',
+                          onPressed: () =>
+                              _addShelfDialog(context, existing: item),
+                          icon: Icon(
+                            LucideIcons.pencil,
+                            size: 13,
+                            color: p.textMuted,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Delete item',
+                          onPressed: () => los.deleteShelfItem(item.id),
+                          icon: Icon(
+                            LucideIcons.trash2,
+                            size: 14,
+                            color: p.textMuted,
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -1624,6 +1866,20 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                             color: p.schedule,
                             onTap: () => los.startReadingSession(item.id),
                           ),
+                        if (item.progress > 0) ...[
+                          const SizedBox(width: 6),
+                          ClayIconButton(
+                            icon: LucideIcons.minus,
+                            tooltip: 'Step back progress',
+                            size: 32,
+                            onPressed: () => los.updateShelfItem(
+                              item.copyWith(
+                                progress: (item.progress - (isBook ? 10 : 20))
+                                    .clamp(0, item.total),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: 6),
                         ClayIconButton(
                           icon: LucideIcons.plus,
@@ -1677,21 +1933,27 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), pagesCtrl.dispose);
+    });
   }
 
-  void _addShelfDialog(BuildContext context) {
-    final titleCtrl = TextEditingController();
-    final totalCtrl = TextEditingController(text: '240');
-    var cat = ShelfCategory.book;
+  void _addShelfDialog(BuildContext context, {ShelfItem? existing}) {
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final totalCtrl = TextEditingController(
+      text: existing != null ? '${existing.total}' : '240',
+    );
+    var cat = existing?.category ?? ShelfCategory.book;
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: const Text('Add to Shelf'),
+          title: Text(existing == null ? 'Add to Shelf' : 'Edit Shelf Item'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: titleCtrl,
@@ -1708,8 +1970,10 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                         selected: cat == c,
                         onSelected: (_) => setS(() {
                           cat = c;
-                          totalCtrl.text =
-                              c == ShelfCategory.book ? '240' : '100';
+                          if (existing == null) {
+                            totalCtrl.text =
+                                c == ShelfCategory.book ? '240' : '100';
+                          }
                         }),
                       ),
                     )
@@ -1725,6 +1989,17 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                       : 'Total progress units',
                 ),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -1734,20 +2009,40 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
             ),
             FilledButton(
               onPressed: () {
-                final total = int.tryParse(totalCtrl.text.trim()) ?? 100;
-                widget.controller.lifeOs.addShelfItem(
-                  title: titleCtrl.text,
-                  category: cat,
-                  total: total,
-                );
+                final total = int.tryParse(totalCtrl.text.trim()) ?? 0;
+                if (titleCtrl.text.trim().isEmpty || total <= 0) {
+                  setS(() => errorMsg = 'Enter a title and total > 0.');
+                  return;
+                }
+                if (existing == null) {
+                  widget.controller.lifeOs.addShelfItem(
+                    title: titleCtrl.text,
+                    category: cat,
+                    total: total,
+                  );
+                } else {
+                  widget.controller.lifeOs.updateShelfItem(
+                    existing.copyWith(
+                      title: titleCtrl.text.trim(),
+                      category: cat,
+                      total: total,
+                      progress: existing.progress.clamp(0, total),
+                    ),
+                  );
+                }
                 Navigator.of(ctx).pop();
               },
-              child: const Text('Add'),
+              child: Text(existing == null ? 'Add' : 'Save'),
             ),
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        totalCtrl.dispose();
+      });
+    });
   }
 }
 
@@ -1788,71 +2083,110 @@ class _CirclePeopleTab extends StatelessWidget {
         else
           ...people.map((person) {
             final days = person.daysUntilBirthday();
+            final m = person.birthdayMonth.clamp(1, 12);
+            final maxDayLeap = DateTime(2024, m + 1, 0).day;
             final bdayLabel = DateFormat('d MMM').format(
-              DateTime(2026, person.birthdayMonth, person.birthdayDay),
+              DateTime(2024, m, person.birthdayDay.clamp(1, maxDayLeap)),
             );
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: ClayCard(
                 borderRadius: 22,
                 padding: const EdgeInsets.all(14),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: p.deadline.withValues(alpha: 0.14),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Text(
-                        person.name.isNotEmpty
-                            ? person.name.characters.first.toUpperCase()
-                            : '?',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(color: p.deadline),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            person.name,
-                            style: Theme.of(context).textTheme.titleSmall,
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: p.deadline.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
                           ),
-                          Text(
-                            days == 0
-                                ? 'Birthday today ($bdayLabel)!'
-                                : 'Birthday $bdayLabel · in $days days',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: days <= 14 ? p.deadline : p.textMuted,
+                          child: Text(
+                            person.name.isNotEmpty
+                                ? person.name.characters.first.toUpperCase()
+                                : '?',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(color: p.deadline),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                person.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                days == 0
+                                    ? 'Birthday today ($bdayLabel)!'
+                                    : 'Birthday $bdayLabel · in $days days',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: days <= 14
+                                          ? p.deadline
+                                          : p.textMuted,
+                                    ),
+                              ),
+                              if (person.giftIdeas.isNotEmpty)
+                                Text(
+                                  'Gift idea: ${person.giftIdeas}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
+                            ],
                           ),
-                          if (person.giftIdeas.isNotEmpty)
-                            Text(
-                              'Gift idea: ${person.giftIdeas}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                        ],
-                      ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Edit person',
+                          onPressed: () =>
+                              _addPersonDialog(context, existing: person),
+                          icon: Icon(
+                            LucideIcons.pencil,
+                            size: 14,
+                            color: p.textMuted,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Remove from Circle',
+                          onPressed: () => los.deleteCirclePerson(person.id),
+                          icon: Icon(
+                            LucideIcons.trash2,
+                            size: 14,
+                            color: p.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
-                    ClayChip(
-                      label: 'Caught Up',
-                      icon: LucideIcons.check,
-                      selected: person.lastCaughtUp != null &&
-                          DateTime.now()
-                                  .difference(person.lastCaughtUp!)
-                                  .inDays <=
-                              7,
-                      color: p.routine,
-                      onTap: () => los.markCaughtUp(person.id),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: ClayChip(
+                        label: 'Caught Up',
+                        icon: LucideIcons.check,
+                        selected: person.lastCaughtUp != null &&
+                            DateTime.now()
+                                    .difference(person.lastCaughtUp!)
+                                    .inDays <=
+                                7,
+                        color: p.routine,
+                        onTap: () => los.markCaughtUp(person.id),
+                      ),
                     ),
                   ],
                 ),
@@ -1863,76 +2197,134 @@ class _CirclePeopleTab extends StatelessWidget {
     );
   }
 
-  void _addPersonDialog(BuildContext context) {
-    final nameCtrl = TextEditingController();
-    final monthCtrl = TextEditingController(text: '6');
-    final dayCtrl = TextEditingController(text: '15');
-    final giftCtrl = TextEditingController();
+  void _addPersonDialog(BuildContext context, {CirclePerson? existing}) {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final monthCtrl = TextEditingController(
+      text: existing != null ? '${existing.birthdayMonth}' : '6',
+    );
+    final dayCtrl = TextEditingController(
+      text: existing != null ? '${existing.birthdayDay}' : '15',
+    );
+    final giftCtrl = TextEditingController(text: existing?.giftIdeas ?? '');
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add to Circle'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Name'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: monthCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Month (1-12)'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'Add to Circle' : 'Edit Circle Person'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Name'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: monthCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration:
+                            const InputDecoration(labelText: 'Month (1-12)'),
+                      ),
                     ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: dayCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration:
+                            const InputDecoration(labelText: 'Day (1-31)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: giftCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Gift ideas (optional)',
+                    hintText: 'Ceramic pour-over dripper',
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: dayCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Day (1-28)'),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: giftCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Gift ideas (optional)',
-                  hintText: 'Ceramic pour-over dripper',
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final name = nameCtrl.text.trim();
+                final month = int.tryParse(monthCtrl.text.trim()) ?? 0;
+                final day = int.tryParse(dayCtrl.text.trim()) ?? 0;
+                if (name.isEmpty) {
+                  setS(() => errorMsg = 'Enter a name.');
+                  return;
+                }
+                if (month < 1 || month > 12) {
+                  setS(() => errorMsg = 'Month must be between 1 and 12.');
+                  return;
+                }
+                final maxDayInMonth = DateTime(2024, month + 1, 0).day;
+                if (day < 1 || day > maxDayInMonth) {
+                  setS(
+                    () => errorMsg =
+                        'Day must be between 1 and $maxDayInMonth for month $month.',
+                  );
+                  return;
+                }
+                if (existing == null) {
+                  controller.lifeOs.addCirclePerson(
+                    name: name,
+                    month: month,
+                    day: day,
+                    giftIdeas: giftCtrl.text,
+                  );
+                } else {
+                  controller.lifeOs.updateCirclePerson(
+                    existing.copyWith(
+                      name: name,
+                      birthdayMonth: month,
+                      birthdayDay: day,
+                      giftIdeas: giftCtrl.text.trim(),
+                    ),
+                  );
+                }
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              controller.lifeOs.addCirclePerson(
-                name: nameCtrl.text,
-                month: int.tryParse(monthCtrl.text.trim()) ?? 1,
-                day: int.tryParse(dayCtrl.text.trim()) ?? 1,
-                giftIdeas: giftCtrl.text,
-              );
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Save'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        nameCtrl.dispose();
+        monthCtrl.dispose();
+        dayCtrl.dispose();
+        giftCtrl.dispose();
+      });
+    });
   }
 }
 
@@ -2019,12 +2411,37 @@ class _CeramicToolboxTabState extends State<_CeramicToolboxTab> {
 
     final utc = DateTime.now().toUtc();
     const cities = [
-      ('Tokyo', 9),
-      ('Jakarta', 7),
-      ('London', 0),
-      ('New York', -5),
-      ('Sydney', 11),
+      ('Tokyo', 'Asia/Tokyo', 9),
+      ('Jakarta', 'Asia/Jakarta', 7),
+      ('London', 'Europe/London', 0),
+      ('New York', 'America/New_York', -5),
+      ('Sydney', 'Australia/Sydney', 10),
     ];
+
+    (String timeStr, String offsetLabel) resolveCityClock(
+      String ianaZone,
+      int fallbackHrs,
+    ) {
+      try {
+        final loc = tz.getLocation(ianaZone);
+        final local = tz.TZDateTime.from(utc, loc);
+        final offMins = local.timeZoneOffset.inMinutes;
+        final sign = offMins >= 0 ? '+' : '-';
+        final absHrs = offMins.abs() ~/ 60;
+        final remMins = offMins.abs() % 60;
+        final offStr = remMins == 0
+            ? 'UTC$sign$absHrs'
+            : 'UTC$sign$absHrs:${remMins.toString().padLeft(2, '0')}';
+        return (
+          '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}',
+          offStr,
+        );
+      } catch (_) {
+        final t = utc.add(Duration(hours: fallbackHrs));
+        final sign = fallbackHrs >= 0 ? '+' : '';
+        return (DateFormat('HH:mm').format(t), 'UTC$sign$fallbackHrs');
+      }
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 136),
@@ -2192,20 +2609,19 @@ class _CeramicToolboxTabState extends State<_CeramicToolboxTab> {
               ),
               const SizedBox(height: 10),
               ...cities.map((c) {
-                final t = utc.add(Duration(hours: c.$2));
-                final sign = c.$2 >= 0 ? '+' : '';
+                final (timeStr, offStr) = resolveCityClock(c.$2, c.$3);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 7),
                   child: Row(
                     children: [
                       Expanded(
                         child: Text(
-                          '${c.$1} (UTC$sign${c.$2})',
+                          '${c.$1} ($offStr)',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ),
                       Text(
-                        DateFormat('HH:mm').format(t),
+                        timeStr,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                               fontFeatures: const [FontFeature.tabularFigures()],
                             ),

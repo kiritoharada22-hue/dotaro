@@ -25,6 +25,7 @@ import 'services/focus_audio_service.dart';
 import 'services/run_route_service.dart';
 import 'services/sound_haptics.dart';
 import 'services/widget_sync_service.dart';
+import 'state/life_os_controller.dart';
 import 'state/tempo_controller.dart';
 import 'theme/tempo_theme.dart';
 import 'widgets/clay_glass.dart';
@@ -42,6 +43,7 @@ Future<void> tempoHomeWidgetInteractivityCallback(Uri? uri) async {
 
   WidgetsFlutterBinding.ensureInitialized();
   final db = AppDatabase();
+  final lifeOs = LifeOsController();
   try {
     final now = DateTime.now();
     final key = RepeatEngine.dateKey(now);
@@ -83,16 +85,19 @@ Future<void> tempoHomeWidgetInteractivityCallback(Uri? uri) async {
       } catch (_) {}
     }
 
+    await lifeOs.initialize();
     final items = await db.getAllItems();
     final updatedComps = await db.getAllCompletions();
     await WidgetSyncService().syncToHomeWidgets(
       items: items,
       completions: updatedComps,
       settings: settings,
+      lifeOsExtras: lifeOs.buildWidgetExtras(),
     );
   } catch (e) {
     debugPrint('HomeWidget interactivity error: $e');
   } finally {
+    lifeOs.dispose();
     await db.close();
   }
 }
@@ -617,6 +622,10 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                           !(activeWorld == DotaroWorld.life &&
                               activeSub == 'Fitness' &&
                               los.fitnessSegment == 0);
+                      final showHiit = los.hiitActive &&
+                          !(activeWorld == DotaroWorld.life &&
+                              activeSub == 'Fitness' &&
+                              los.fitnessSegment == 2);
                       final showRitual = los.activeRitual != null &&
                           !(activeWorld == DotaroWorld.focus && activeSub == 'Rituals');
                       final showFocus = widget.controller.focusHasActiveSession &&
@@ -626,6 +635,7 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                       if (!showIdle &&
                           !showRun &&
                           !showGymRest &&
+                          !showHiit &&
                           !showRitual &&
                           !showFocus &&
                           !showMusic) {
@@ -643,6 +653,7 @@ class _TempoHomeShellState extends State<TempoHomeShell>
                               showIdle: showIdle,
                               showRun: showRun,
                               showGymRest: showGymRest,
+                              showHiit: showHiit,
                               showRitual: showRitual,
                               showFocus: showFocus,
                               showMusic: showMusic,
@@ -704,6 +715,7 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
     this.showIdle = true,
     this.showRun = true,
     this.showGymRest = true,
+    this.showHiit = true,
     this.showRitual = true,
     this.showFocus = true,
     this.showMusic = true,
@@ -713,6 +725,7 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
   final bool showIdle;
   final bool showRun;
   final bool showGymRest;
+  final bool showHiit;
   final bool showRitual;
   final bool showFocus;
   final bool showMusic;
@@ -856,6 +869,57 @@ class _UnifiedLiveSessionPill extends StatelessWidget {
               onPressed: () => los.stopGymRestTimer(),
               icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
             ),
+          ],
+        ),
+      );
+    }
+
+    // Priority 2B: Active HIIT Interval Timer
+    if (showHiit && los.hiitActive) {
+      final accent = los.hiitInWork ? p.deadline : p.routine;
+      return ClayCard(
+        borderRadius: 24,
+        surfaceColor: los.hiitInWork ? p.deadlineCard : p.routineCard,
+        accentColor: accent,
+        elevation: 0.9,
+        padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+        onTap: () {
+          los.setFitnessSegment(2);
+          los.navigateTo(DotaroWorld.life, subtab: 'Fitness');
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.timer, size: 15, color: accent),
+            const SizedBox(width: 8),
+            Text(
+              '${los.hiitInWork ? 'WORK' : 'REST'} ${_fmt(los.hiitRemainingSec)} · R${los.hiitCurrentRound}/${los.hiitRounds}',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: accent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: los.hiitRunning ? 'Pause HIIT' : 'Resume HIIT',
+              onPressed: () {
+                SoundHaptics.tap();
+                los.toggleHiit();
+              },
+              icon: Icon(
+                los.hiitRunning ? LucideIcons.pause : LucideIcons.play,
+                size: 15,
+                color: accent,
+              ),
+            ),
+            if (!los.hiitRunning)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Reset HIIT',
+                onPressed: los.resetHiit,
+                icon: Icon(LucideIcons.x, size: 14, color: p.textMuted),
+              ),
           ],
         ),
       );

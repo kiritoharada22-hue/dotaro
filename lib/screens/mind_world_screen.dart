@@ -31,8 +31,10 @@ class MindWorldScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final los = controller.lifeOs;
+    // Scoped strictly to LifeOsController so unrelated TempoController updates
+    // never rebuild MindWorldScreen or the 364-day Year in Beads mosaic!
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, los]),
+      listenable: los,
       builder: (context, _) {
         const tabs = ['Journal', 'Calm', 'Kiln'];
         final rawSub = los.activeSubtabFor(DotaroWorld.mind);
@@ -103,6 +105,10 @@ class _MoodJournalTabState extends State<_MoodJournalTab> {
   late Set<String> _selectedEmotions;
   late TextEditingController _reflectionCtrl;
   late int _promptIndex;
+  String? _syncedEntryStamp;
+
+  String _stampFor(JournalEntry? e) =>
+      e == null ? 'none' : '${e.dateKey}:${e.updatedAt.microsecondsSinceEpoch}';
 
   @override
   void initState() {
@@ -112,6 +118,19 @@ class _MoodJournalTabState extends State<_MoodJournalTab> {
     _selectedEmotions = Set<String>.from(existing?.emotionTags ?? const []);
     _reflectionCtrl = TextEditingController(text: existing?.reflection ?? '');
     _promptIndex = DateTime.now().day % _prompts.length;
+    _syncedEntryStamp = _stampFor(existing);
+  }
+
+  void _syncIfExternalChange(JournalEntry? todayEntry) {
+    final nextStamp = _stampFor(todayEntry);
+    if (nextStamp == _syncedEntryStamp) return;
+    _syncedEntryStamp = nextStamp;
+    _selectedMood = todayEntry?.mood ?? MoodLevel.calm;
+    _selectedEmotions = Set<String>.from(todayEntry?.emotionTags ?? const []);
+    final nextText = todayEntry?.reflection ?? '';
+    if (_reflectionCtrl.text != nextText) {
+      _reflectionCtrl.text = nextText;
+    }
   }
 
   @override
@@ -125,6 +144,7 @@ class _MoodJournalTabState extends State<_MoodJournalTab> {
     final p = TempoPalette.of(context);
     final los = widget.controller.lifeOs;
     final todayEntry = los.todayJournal;
+    _syncIfExternalChange(todayEntry);
     final prompt = _prompts[_promptIndex];
 
     return ListView(
@@ -313,23 +333,27 @@ class _MoodJournalTabState extends State<_MoodJournalTab> {
               const SizedBox(height: 12),
               ClayButton(
                 label: todayEntry != null
-                    ? 'Update Today\'s Entry (+10 Clay)'
+                    ? 'Update Today\'s Entry'
                     : 'Save Mood & Reflection (+10 Clay)',
                 icon: LucideIcons.sparkles,
                 color: Color(_selectedMood.colorHex),
                 expanded: true,
                 onPressed: () async {
+                  final wasFirst = todayEntry == null;
                   await los.logJournal(
                     mood: _selectedMood,
                     emotionTags: _selectedEmotions.toList(),
                     prompt: prompt,
                     reflection: _reflectionCtrl.text,
                   );
+                  _syncedEntryStamp = _stampFor(los.todayJournal);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          'Saved ${_selectedMood.label} bead to your Year in Beads.',
+                          wasFirst
+                              ? 'Saved ${_selectedMood.label} bead (+10 Clay).'
+                              : 'Updated today\'s ${_selectedMood.label} entry.',
                         ),
                       ),
                     );
@@ -1136,6 +1160,39 @@ class _CalmRoomTabState extends State<_CalmRoomTab> {
                     ),
                   ),
                 ],
+                const SizedBox(height: 10),
+                ...los.gratitudeJar.take(5).map(
+                      (g) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                g.text,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Delete memory',
+                              onPressed: () {
+                                if (_pulledMemory?.id == g.id) {
+                                  setState(() => _pulledMemory = null);
+                                }
+                                los.deleteGratitude(g.id);
+                              },
+                              icon: Icon(
+                                LucideIcons.x,
+                                size: 14,
+                                color: p.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
               ],
             ],
           ),
@@ -1356,6 +1413,16 @@ class _KilnSanctuaryTab extends StatelessWidget {
                         }
                       },
                     ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Delete reward',
+                      onPressed: () => los.deletePersonalReward(r.id),
+                      icon: Icon(
+                        LucideIcons.trash2,
+                        size: 14,
+                        color: p.textMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1443,45 +1510,69 @@ class _KilnSanctuaryTab extends StatelessWidget {
   void _addRewardDialog(BuildContext context) {
     final titleCtrl = TextEditingController();
     final costCtrl = TextEditingController(text: '40');
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Personal Reward'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Treat name',
-                hintText: 'Specialty Matcha Latte',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New Personal Reward'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Treat name',
+                  hintText: 'Specialty Matcha Latte',
+                ),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: costCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Clay Drop cost'),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: costCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Clay Drop cost'),
+            FilledButton(
+              onPressed: () {
+                final cost = int.tryParse(costCtrl.text.trim()) ?? 0;
+                if (titleCtrl.text.trim().isEmpty || cost < 5) {
+                  setS(() => errorMsg = 'Enter a treat name and cost (at least 5 Clay).');
+                  return;
+                }
+                controller.lifeOs.addPersonalReward(titleCtrl.text, cost);
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Add'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final cost = int.tryParse(costCtrl.text.trim()) ?? 40;
-              controller.lifeOs.addPersonalReward(titleCtrl.text, cost);
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Add'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        costCtrl.dispose();
+      });
+    });
   }
 }

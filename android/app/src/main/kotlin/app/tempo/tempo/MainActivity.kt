@@ -1,5 +1,6 @@
 package app.tempo.tempo
 
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
@@ -8,10 +9,29 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var liveActivityChannel: MethodChannel? = null
+    private var pendingDeepLinkHost: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DotaroAudioEngine.init(this)
+
+        val liveChan = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.dotaro/live_activity")
+        liveActivityChannel = liveChan
+        liveChan.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "drainPendingNativeActions" -> {
+                    val payload = mutableMapOf<String, Any>()
+                    pendingDeepLinkHost?.let {
+                        payload["deepLink"] = it
+                        pendingDeepLinkHost = null
+                    }
+                    result.success(payload)
+                }
+                else -> result.success(false)
+            }
+        }
+        handleDeepLinkIntent(intent)
 
         val audioChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.dotaro/audio")
         DotaroAudioEngine.onStreamStateChanged = { state ->
@@ -94,6 +114,31 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme?.lowercase() != "dotaro") return
+        val host = data.host?.trim().orEmpty()
+        if (host.isEmpty()) return
+        val chan = liveActivityChannel
+        if (chan != null) {
+            mainHandler.post {
+                try {
+                    chan.invokeMethod("onDeepLink", host)
+                } catch (_: Throwable) {
+                    pendingDeepLinkHost = host
+                }
+            }
+        } else {
+            pendingDeepLinkHost = host
         }
     }
 

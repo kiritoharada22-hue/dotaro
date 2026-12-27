@@ -34,6 +34,8 @@ private struct DotaroIslandTheme {
       return "hourglass"
     case "gym_rest":
       return "dumbbell.fill"
+    case "hiit":
+      return "bolt.heart.fill"
     case "run":
       return "figure.run"
     case "sleep_check":
@@ -52,6 +54,8 @@ private struct DotaroIslandTheme {
       return "book.fill"
     case "countdown":
       return "flag.fill"
+    case "sidestore":
+      return "arrow.triangle.2.circlepath"
     case "alert":
       return "bell.badge.fill"
     default:
@@ -61,7 +65,7 @@ private struct DotaroIslandTheme {
 
   static func isStaticAlertKind(_ kind: String) -> Bool {
     switch kind {
-    case "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown":
+    case "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "sidestore":
       return true
     default:
       return false
@@ -82,6 +86,8 @@ private struct DotaroIslandTheme {
       return "STUDY"
     case "countdown":
       return "D-DAY"
+    case "sidestore":
+      return "REFRESH"
     default:
       return "NOW"
     }

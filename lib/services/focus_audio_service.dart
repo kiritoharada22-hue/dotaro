@@ -38,8 +38,14 @@ class FocusAudioService extends ChangeNotifier {
       onPositionUpdate: (pos, dur) {
         if (_activeId == null || !_isPlaying) return;
         _positionSeconds = pos;
+        positionNotifier.value = pos;
+        final prevDur = _durationSeconds;
         if (dur > 1.0) _durationSeconds = dur;
-        notifyListeners();
+        // Only broadcast full ChangeNotifier update when duration first resolves!
+        // Scrubber listens directly to `positionNotifier` with 0 shell rebuilds!
+        if (prevDur <= 1.0 && _durationSeconds > 1.0) {
+          notifyListeners();
+        }
       },
     );
   }
@@ -122,6 +128,7 @@ class FocusAudioService extends ChangeNotifier {
 
   double _positionSeconds = 0.0;
   double get positionSeconds => _positionSeconds;
+  final ValueNotifier<double> positionNotifier = ValueNotifier<double>(0.0);
 
   double _durationSeconds = 0.0;
   double get durationSeconds => _durationSeconds;
@@ -133,7 +140,9 @@ class FocusAudioService extends ChangeNotifier {
   int get queueIndex => _queueIndex;
 
   bool get hasActiveSession =>
-      _activeId != null && (_isPlaying || _isBuffering || _activeTitle.isNotEmpty);
+      _activeId != null &&
+      !_shouldUseInlineWebView &&
+      (_isPlaying || _isBuffering || _activeTitle.isNotEmpty);
 
   bool get hasQueue => _queue.length > 1;
 
@@ -174,6 +183,7 @@ class FocusAudioService extends ChangeNotifier {
     _isBuffering = true;
     _isPlaying = false;
     _positionSeconds = 0.0;
+    positionNotifier.value = 0.0;
     _durationSeconds = 0.0;
     notifyListeners();
 
@@ -182,6 +192,7 @@ class FocusAudioService extends ChangeNotifier {
 
     _isResolvingLink = false;
     if (resolved.useInlineWebView || resolved.tracks.isEmpty) {
+      _activeId = null;
       _isBuffering = false;
       _isPlaying = false;
       _queue = const [];
@@ -224,6 +235,7 @@ class FocusAudioService extends ChangeNotifier {
         await _playQueueIndex(index + 1, expectedGen: gen);
         return;
       }
+      _activeId = null;
       _isBuffering = false;
       _shouldUseInlineWebView = true;
       notifyListeners();
@@ -284,7 +296,7 @@ class FocusAudioService extends ChangeNotifier {
       0.0,
       _durationSeconds > 0 ? _durationSeconds : 86400.0,
     );
-    notifyListeners();
+    positionNotifier.value = _positionSeconds;
     await impl.seekStreamUrl(_positionSeconds);
   }
 
@@ -345,6 +357,7 @@ class FocusAudioService extends ChangeNotifier {
           _isPlaying = false;
           if (_activeSourceLinkId != null) {
             // Auto-fallback to inline WebView inside Dotaro!
+            _activeId = null;
             _shouldUseInlineWebView = true;
           } else {
             _errorMessage =
@@ -359,6 +372,7 @@ class FocusAudioService extends ChangeNotifier {
       _isBuffering = false;
       _isPlaying = false;
       if (_activeSourceLinkId != null) {
+        _activeId = null;
         _shouldUseInlineWebView = true;
       } else {
         _errorMessage ??= 'Could not start stream right now.';
@@ -386,6 +400,7 @@ class FocusAudioService extends ChangeNotifier {
     _shouldUseInlineWebView = false;
     _errorMessage = null;
     _positionSeconds = 0.0;
+    positionNotifier.value = 0.0;
     _durationSeconds = 0.0;
     _queue = const [];
     _queueIndex = 0;

@@ -178,7 +178,15 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        urlCtrl.dispose();
+        keyCtrl.dispose();
+        wsCtrl.dispose();
+        emailCtrl.dispose();
+        passCtrl.dispose();
+      });
+    });
   }
 
   Future<void> _openGoogleCalendarDialog() async {
@@ -239,7 +247,12 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        clientCtrl.dispose();
+        tokenCtrl.dispose();
+      });
+    });
   }
 
   Future<void> _openImportShareCodeDialog() async {
@@ -268,7 +281,9 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
+    });
     if (code == null || code.isEmpty) return;
     final (_, msg) = await widget.controller.importFromCloudShareCode(code);
     if (mounted) {
@@ -320,7 +335,12 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        urlCtrl.dispose();
+        keyCtrl.dispose();
+      });
+    });
   }
 
   Future<void> _checkLocationProximity() async {

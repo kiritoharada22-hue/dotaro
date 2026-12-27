@@ -58,6 +58,13 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void initState() {
     super.initState();
+    // Restore active Soundtrack Deck tab & link when returning from mini-pill or another World!
+    if (_audio.activeSourceLinkId != null) {
+      _soundTabIndex = 2;
+      _activeLinkId = _audio.activeSourceLinkId;
+    } else if (_audio.activeStation != null) {
+      _soundTabIndex = 1;
+    }
     if (widget.linkedItem != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         widget.controller.startFocusFor(widget.linkedItem);
@@ -125,98 +132,122 @@ class _FocusScreenState extends State<FocusScreen> {
   Future<void> _showAddMediaLinkDialog() async {
     final urlCtrl = TextEditingController();
     final titleCtrl = TextEditingController();
+    String? errorMsg;
 
     final created = await showDialog<FocusMediaLink>(
       context: context,
       useRootNavigator: false,
       builder: (ctx) {
         final p = TempoPalette.of(ctx);
-        return AlertDialog(
-          title: const Text('Add Focus Audio'),
-          content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Paste a YouTube, Spotify, SoundCloud, or direct .mp3/.m3u8 link.',
-                  style: Theme.of(ctx).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: urlCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Link URL',
-                    hintText: 'https://open.spotify.com/...',
+        return StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: const Text('Add Focus Audio'),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Paste a YouTube, Spotify, SoundCloud, or direct .mp3/.m3u8 link.',
+                    style: Theme.of(ctx).textTheme.bodySmall,
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Label (optional)',
-                    hintText: 'Late Night Vinyl',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 11,
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: urlCtrl,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Link URL',
+                      hintText: 'https://open.spotify.com/...',
                     ),
                   ),
-                  onPressed: () async {
-                    try {
-                      final f = await FilePicker.pickFile(
-                        type: FileType.custom,
-                        allowedExtensions: const [
-                          'mp3',
-                          'm4a',
-                          'wav',
-                          'aac',
-                          'ogg',
-                        ],
-                      );
-                      if (f != null && ctx.mounted) {
-                        final link = MediaLinkParser.buildModel(
-                          f.path ?? f.name,
-                          customTitle: titleCtrl.text.trim().isNotEmpty
-                              ? titleCtrl.text.trim()
-                              : f.name,
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Label (optional)',
+                      hintText: 'Late Night Vinyl',
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorMsg!,
+                      style: TextStyle(
+                        color: Theme.of(ctx).colorScheme.error,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                    ),
+                    onPressed: () async {
+                      try {
+                        final f = await FilePicker.pickFile(
+                          type: FileType.custom,
+                          allowedExtensions: const [
+                            'mp3',
+                            'm4a',
+                            'wav',
+                            'aac',
+                            'ogg',
+                          ],
                         );
-                        Navigator.pop(ctx, link);
-                      }
-                    } catch (_) {}
-                  },
-                  icon: Icon(LucideIcons.fileAudio, size: 16, color: p.accent),
-                  label: const Text('Local Audio (.mp3 / .m4a)'),
-                ),
-              ],
+                        if (f != null && ctx.mounted) {
+                          final link = MediaLinkParser.buildModel(
+                            f.path ?? f.name,
+                            customTitle: titleCtrl.text.trim().isNotEmpty
+                                ? titleCtrl.text.trim()
+                                : f.name,
+                          );
+                          Navigator.pop(ctx, link);
+                        }
+                      } catch (_) {}
+                    },
+                    icon: Icon(LucideIcons.fileAudio, size: 16, color: p.accent),
+                    label: const Text('Local Audio (.mp3 / .m4a)'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final raw = urlCtrl.text.trim();
+                  if (raw.isEmpty) {
+                    setDlg(
+                      () => errorMsg = 'Paste a link URL or pick a local audio file.',
+                    );
+                    return;
+                  }
+                  Navigator.pop(
+                    ctx,
+                    MediaLinkParser.buildModel(raw, customTitle: titleCtrl.text),
+                  );
+                },
+                child: const Text('Add'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final raw = urlCtrl.text.trim();
-                if (raw.isEmpty) return;
-                Navigator.pop(
-                  ctx,
-                  MediaLinkParser.buildModel(raw, customTitle: titleCtrl.text),
-                );
-              },
-              child: const Text('Add'),
-            ),
-          ],
         );
       },
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        urlCtrl.dispose();
+        titleCtrl.dispose();
+      });
+    });
 
     if (created != null) {
       SoundHaptics.checkDone();
@@ -1239,6 +1270,10 @@ class _FocusScreenState extends State<FocusScreen> {
               tooltip: 'Remove from shelf',
               visualDensity: VisualDensity.compact,
               onPressed: () {
+                if (_audio.activeSourceLinkId == link.id ||
+                    _audio.activeId == link.id) {
+                  _audio.stop();
+                }
                 if (_activeLinkId == link.id) {
                   setState(() => _activeLinkId = null);
                 }

@@ -140,24 +140,34 @@ class GoalMilestone {
     required this.id,
     required this.title,
     this.done = false,
+    this.rewarded = false,
   });
 
   final String id;
   final String title;
   final bool done;
+  final bool rewarded;
 
-  GoalMilestone copyWith({String? title, bool? done}) => GoalMilestone(
+  GoalMilestone copyWith({String? title, bool? done, bool? rewarded}) =>
+      GoalMilestone(
         id: id,
         title: title ?? this.title,
         done: done ?? this.done,
+        rewarded: rewarded ?? this.rewarded,
       );
 
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'done': done};
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'done': done,
+        'rewarded': rewarded,
+      };
 
   factory GoalMilestone.fromJson(Map<String, dynamic> j) => GoalMilestone(
         id: j['id'] as String? ?? '',
         title: j['title'] as String? ?? '',
         done: j['done'] as bool? ?? false,
+        rewarded: j['rewarded'] as bool? ?? (j['done'] as bool? ?? false),
       );
 }
 
@@ -1577,6 +1587,11 @@ class SavingsJar {
       );
 }
 
+int _clampedDayForMonth(int year, int month, int desiredDay) {
+  final lastDay = DateTime(year, month + 1, 0).day;
+  return desiredDay.clamp(1, lastDay);
+}
+
 @immutable
 class SubscriptionRadarItem {
   const SubscriptionRadarItem({
@@ -1590,15 +1605,18 @@ class SubscriptionRadarItem {
   final String id;
   final String name;
   final double amount;
-  final int billingDay; // 1..28
+  final int billingDay; // 1..31 (clamped cleanly to month length)
   final String cycle;
 
   int daysUntilRenewal([DateTime? now]) {
     final c = now ?? DateTime.now();
-    var next = DateTime(c.year, c.month, billingDay.clamp(1, 28));
     final today = DateTime(c.year, c.month, c.day);
+    final desired = billingDay.clamp(1, 31);
+    var next = DateTime(c.year, c.month, _clampedDayForMonth(c.year, c.month, desired));
     if (next.isBefore(today)) {
-      next = DateTime(c.year, c.month + 1, billingDay.clamp(1, 28));
+      final ny = c.month == 12 ? c.year + 1 : c.year;
+      final nm = c.month == 12 ? 1 : c.month + 1;
+      next = DateTime(ny, nm, _clampedDayForMonth(ny, nm, desired));
     }
     return next.difference(today).inDays;
   }
@@ -1821,9 +1839,11 @@ class CirclePerson {
   int daysUntilBirthday([DateTime? now]) {
     final c = now ?? DateTime.now();
     final today = DateTime(c.year, c.month, c.day);
-    var next = DateTime(c.year, birthdayMonth.clamp(1, 12), birthdayDay.clamp(1, 28));
+    final m = birthdayMonth.clamp(1, 12);
+    final d = birthdayDay.clamp(1, 31);
+    var next = DateTime(c.year, m, _clampedDayForMonth(c.year, m, d));
     if (next.isBefore(today)) {
-      next = DateTime(c.year + 1, birthdayMonth.clamp(1, 12), birthdayDay.clamp(1, 28));
+      next = DateTime(c.year + 1, m, _clampedDayForMonth(c.year + 1, m, d));
     }
     return next.difference(today).inDays;
   }

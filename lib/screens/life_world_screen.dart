@@ -275,7 +275,29 @@ class _GymStudioView extends StatelessWidget {
                   children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: los.cancelGymWorkout,
+                        onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: context,
+                            useRootNavigator: false,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Discard active workout?'),
+                              content: Text(
+                                'This will erase "${los.activeGymSplitName}" and any sets logged so far.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Keep Going'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Discard'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm == true) los.cancelGymWorkout();
+                        },
                         child: const Text('Discard'),
                       ),
                     ),
@@ -322,6 +344,10 @@ class _GymStudioView extends StatelessWidget {
                 done: done,
               ),
               onAddSet: () => los.addSetToActiveExercise(exIdx),
+              onRemoveSet: (setIdx) =>
+                  los.removeSetFromActiveExercise(exIdx, setIdx),
+              onRemoveExercise: () =>
+                  los.removeExerciseFromActiveWorkout(exIdx),
             ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
@@ -441,6 +467,17 @@ class _GymStudioView extends StatelessWidget {
                     icon: const Icon(LucideIcons.play, size: 14),
                     label: const Text('Start'),
                   ),
+                  if (los.gymSplits.length > 1)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Delete split',
+                      onPressed: () => los.deleteGymSplit(split.id),
+                      icon: Icon(
+                        LucideIcons.trash2,
+                        size: 15,
+                        color: p.textMuted,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -546,7 +583,7 @@ class _GymStudioView extends StatelessWidget {
                             style: Theme.of(context).textTheme.titleSmall,
                           ),
                           Text(
-                            '${DateFormat('d MMM').format(h.startedAt)} · ${h.completedSets} sets · ${h.totalVolume.round()} $unit vol',
+                            '${DateFormat('d MMM').format(h.startedAt)} · ${h.completedSets} sets · ${displayW(h.totalVolume).round()} $unit vol',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
@@ -571,6 +608,16 @@ class _GymStudioView extends StatelessWidget {
                                   ),
                         ),
                       ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Delete session',
+                      onPressed: () => los.deleteGymSession(h.id),
+                      icon: Icon(
+                        LucideIcons.trash2,
+                        size: 14,
+                        color: p.textMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -583,6 +630,7 @@ class _GymStudioView extends StatelessWidget {
   void _showAddExerciseDialog(BuildContext context) {
     final nameCtrl = TextEditingController();
     var muscle = 'Chest';
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
@@ -591,9 +639,11 @@ class _GymStudioView extends StatelessWidget {
           title: const Text('Add Exercise'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: nameCtrl,
+                autofocus: true,
                 decoration: const InputDecoration(hintText: 'Exercise name'),
               ),
               const SizedBox(height: 10),
@@ -607,6 +657,17 @@ class _GymStudioView extends StatelessWidget {
                   if (v != null) setS(() => muscle = v);
                 },
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -616,6 +677,10 @@ class _GymStudioView extends StatelessWidget {
             ),
             FilledButton(
               onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter an exercise name.');
+                  return;
+                }
                 controller.lifeOs
                     .addExerciseToActiveWorkout(nameCtrl.text, muscle);
                 Navigator.of(ctx).pop();
@@ -625,62 +690,86 @@ class _GymStudioView extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), nameCtrl.dispose);
+    });
   }
 
   void _showCreateSplitDialog(BuildContext context) {
     final nameCtrl = TextEditingController();
     final focusCtrl = TextEditingController(text: 'Full Body');
     final exCtrl = TextEditingController(text: 'Bench Press, Rows, Squats');
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Workout Split'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(hintText: 'Split name'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: focusCtrl,
-              decoration: const InputDecoration(hintText: 'Target area'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: exCtrl,
-              decoration: const InputDecoration(
-                hintText: 'Exercises (comma-separated)',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New Workout Split'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Split name'),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+              const SizedBox(height: 8),
+              TextField(
+                controller: focusCtrl,
+                decoration: const InputDecoration(hintText: 'Target area'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: exCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'Exercises (comma-separated)',
+                ),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ),
-          FilledButton(
-            onPressed: () {
-              final names = exCtrl.text
-                  .split(',')
-                  .map((e) => e.trim())
-                  .where((e) => e.isNotEmpty)
-                  .toList();
-              if (nameCtrl.text.trim().isNotEmpty && names.isNotEmpty) {
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final names = exCtrl.text
+                    .split(',')
+                    .map((e) => e.trim())
+                    .where((e) => e.isNotEmpty)
+                    .toList();
+                if (nameCtrl.text.trim().isEmpty || names.isEmpty) {
+                  setS(() => errorMsg = 'Enter a split name and at least one exercise.');
+                  return;
+                }
                 controller.lifeOs.addCustomGymSplit(
                   GymSplitTemplate(
                     id: 'sp_${DateTime.now().millisecondsSinceEpoch}',
                     name: nameCtrl.text.trim(),
-                    focusArea: focusCtrl.text.trim(),
+                    focusArea: focusCtrl.text.trim().isEmpty
+                        ? 'Strength'
+                        : focusCtrl.text.trim(),
                     exercises: names
                         .map(
                           (n) => GymExerciseLog(
                             name: n,
-                            muscleGroup: focusCtrl.text.trim(),
+                            muscleGroup: focusCtrl.text.trim().isEmpty
+                                ? 'Full Body'
+                                : focusCtrl.text.trim(),
                             sets: const [
                               GymSetLog(weightKg: 20, reps: 10),
                               GymSetLog(weightKg: 20, reps: 10),
@@ -691,51 +780,83 @@ class _GymStudioView extends StatelessWidget {
                         .toList(),
                   ),
                 );
-              }
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Save Split'),
-          ),
-        ],
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Save Split'),
+            ),
+          ],
+        ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        nameCtrl.dispose();
+        focusCtrl.dispose();
+        exCtrl.dispose();
+      });
+    });
   }
 
   void _showWeightDialog(BuildContext context, bool useLbs) {
     final ctrl = TextEditingController();
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: Text('Log Weight (${useLbs ? 'lb' : 'kg'})'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            hintText: useLbs ? 'e.g. 150.5' : 'e.g. 68.2',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Log Weight (${useLbs ? 'lb' : 'kg'})'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  hintText: useLbs ? 'e.g. 150.5' : 'e.g. 68.2',
+                ),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final v = double.tryParse(ctrl.text.trim());
-              if (v != null && v > 20) {
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final v = double.tryParse(ctrl.text.trim());
+                if (v == null || v <= 20) {
+                  setS(() => errorMsg = 'Enter a valid weight above 20 ${useLbs ? 'lb' : 'kg'}.');
+                  return;
+                }
                 final kg = useLbs ? v / 2.20462 : v;
                 controller.lifeOs.logBodyWeight(
                   double.parse(kg.toStringAsFixed(1)),
                 );
-              }
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Save'),
-          ),
-        ],
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
+    });
   }
 }
 
@@ -749,6 +870,8 @@ class _ActiveGymExerciseCard extends StatelessWidget {
     required this.useLbs,
     required this.onUpdateSet,
     required this.onAddSet,
+    required this.onRemoveSet,
+    required this.onRemoveExercise,
   });
 
   final int exIdx;
@@ -760,10 +883,14 @@ class _ActiveGymExerciseCard extends StatelessWidget {
   final void Function(int setIdx, {double? wKg, int? reps, bool? done})
       onUpdateSet;
   final VoidCallback onAddSet;
+  final ValueChanged<int> onRemoveSet;
+  final VoidCallback onRemoveExercise;
 
   @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
+    // Step cleanly by 5 lb in LB mode or 2.5 kg in KG mode!
+    final weightStepKg = useLbs ? (5.0 / 2.20462) : 2.5;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: ClayCard(
@@ -795,6 +922,12 @@ class _ActiveGymExerciseCard extends StatelessWidget {
                   onPressed: onAddSet,
                   child: const Text('+ Set'),
                 ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Remove exercise',
+                  onPressed: onRemoveExercise,
+                  icon: Icon(LucideIcons.trash2, size: 15, color: p.textMuted),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -811,35 +944,67 @@ class _ActiveGymExerciseCard extends StatelessWidget {
                       ),
                     ),
                     Expanded(
-                      child: Row(
-                        children: [
-                          _StepPill(
-                            label:
-                                '${displayW(exercise.sets[i].weightKg)} $unit',
-                            onMinus: () => onUpdateSet(
-                              i,
-                              wKg: math.max(0, exercise.sets[i].weightKg - 2.5),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _StepPill(
+                              label:
+                                  '${displayW(exercise.sets[i].weightKg)} $unit',
+                              onMinus: () => onUpdateSet(
+                                i,
+                                wKg: math.max(
+                                  0,
+                                  exercise.sets[i].weightKg - weightStepKg,
+                                ),
+                              ),
+                              onPlus: () => onUpdateSet(
+                                i,
+                                wKg: exercise.sets[i].weightKg + weightStepKg,
+                              ),
                             ),
-                            onPlus: () => onUpdateSet(
-                              i,
-                              wKg: exercise.sets[i].weightKg + 2.5,
+                            const SizedBox(width: 6),
+                            _StepPill(
+                              label: '${exercise.sets[i].reps} reps',
+                              onMinus: () => onUpdateSet(
+                                i,
+                                reps: math.max(1, exercise.sets[i].reps - 1),
+                              ),
+                              onPlus: () => onUpdateSet(
+                                i,
+                                reps: exercise.sets[i].reps + 1,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          _StepPill(
-                            label: '${exercise.sets[i].reps} reps',
-                            onMinus: () => onUpdateSet(
-                              i,
-                              reps: math.max(1, exercise.sets[i].reps - 1),
-                            ),
-                            onPlus: () => onUpdateSet(
-                              i,
-                              reps: exercise.sets[i].reps + 1,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
+                    if (exercise.sets.length > 1) ...[
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: 'Remove set',
+                        child: GestureDetector(
+                          onTap: () => onRemoveSet(i),
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: p.clayWell,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              LucideIcons.x,
+                              size: 13,
+                              color: p.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
                     GestureDetector(
                       onTap: () =>
                           onUpdateSet(i, done: !exercise.sets[i].done),
@@ -2539,175 +2704,112 @@ class _MiniRoutePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _MiniRoutePainter old) => false;
+  bool shouldRepaint(covariant _MiniRoutePainter old) =>
+      old.points != points || old.color != color;
 }
 
-class _HiitTimerView extends StatefulWidget {
+class _HiitTimerView extends StatelessWidget {
   const _HiitTimerView({required this.controller});
   final TempoController controller;
 
   @override
-  State<_HiitTimerView> createState() => _HiitTimerViewState();
-}
-
-class _HiitTimerViewState extends State<_HiitTimerView> {
-  int _workSec = 30;
-  int _restSec = 15;
-  int _rounds = 8;
-  int _curRound = 1;
-  bool _inWork = true;
-  int _rem = 30;
-  bool _running = false;
-  Timer? _timer;
-
-  void _toggle() {
-    if (_running) {
-      _timer?.cancel();
-      setState(() => _running = false);
-      return;
-    }
-    setState(() => _running = true);
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      if (_rem > 1) {
-        setState(() => _rem--);
-      } else if (_inWork) {
-        SoundHaptics.tap();
-        setState(() {
-          _inWork = false;
-          _rem = _restSec;
-        });
-      } else if (_curRound < _rounds) {
-        SoundHaptics.checkDone();
-        setState(() {
-          _curRound++;
-          _inWork = true;
-          _rem = _workSec;
-        });
-      } else {
-        _timer?.cancel();
-        SoundHaptics.celebrate();
-        widget.controller.lifeOs.awardClayAndPersist(15);
-        setState(() {
-          _running = false;
-          _curRound = 1;
-          _inWork = true;
-          _rem = _workSec;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('HIIT complete! +15 Clay Drops')),
-        );
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
-    final accent = _inWork ? p.deadline : p.routine;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 128),
-      children: [
-        ClayCard(
-          borderRadius: 28,
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            children: [
-              Text(
-                '${_inWork ? 'WORK' : 'REST'} · ROUND $_curRound / $_rounds',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: accent,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
-                    ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                RunRouteService.formatDuration(_rem),
-                style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                      color: accent,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
+    final los = controller.lifeOs;
+    return ValueListenableBuilder<int>(
+      valueListenable: los.liveTickNotifier,
+      builder: (context, _, _) {
+        final accent = los.hiitInWork ? p.deadline : p.routine;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 128),
+          children: [
+            ClayCard(
+              borderRadius: 28,
+              padding: const EdgeInsets.all(22),
+              child: Column(
                 children: [
-                  ChoiceChip(
-                    label: const Text('Tabata 20/10'),
-                    selected: _workSec == 20 && _restSec == 10,
-                    onSelected: _running
-                        ? null
-                        : (_) => setState(() {
-                              _workSec = 20;
-                              _restSec = 10;
-                              _rounds = 8;
-                              _rem = 20;
-                            }),
+                  Text(
+                    '${los.hiitInWork ? 'WORK' : 'REST'} · ROUND ${los.hiitCurrentRound} / ${los.hiitRounds}',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.2,
+                        ),
                   ),
-                  ChoiceChip(
-                    label: const Text('30/15'),
-                    selected: _workSec == 30 && _restSec == 15,
-                    onSelected: _running
-                        ? null
-                        : (_) => setState(() {
-                              _workSec = 30;
-                              _restSec = 15;
-                              _rounds = 8;
-                              _rem = 30;
-                            }),
+                  const SizedBox(height: 10),
+                  Text(
+                    RunRouteService.formatDuration(los.hiitRemainingSec),
+                    style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                          color: accent,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                   ),
-                  ChoiceChip(
-                    label: const Text('45/15'),
-                    selected: _workSec == 45 && _restSec == 15,
-                    onSelected: _running
-                        ? null
-                        : (_) => setState(() {
-                              _workSec = 45;
-                              _restSec = 15;
-                              _rounds = 10;
-                              _rem = 45;
-                            }),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Tabata 20/10'),
+                        selected: los.hiitWorkSec == 20 && los.hiitRestSec == 10,
+                        onSelected: los.hiitRunning
+                            ? null
+                            : (_) => los.setHiitPreset(
+                                  workSec: 20,
+                                  restSec: 10,
+                                  rounds: 8,
+                                ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('30/15'),
+                        selected: los.hiitWorkSec == 30 && los.hiitRestSec == 15,
+                        onSelected: los.hiitRunning
+                            ? null
+                            : (_) => los.setHiitPreset(
+                                  workSec: 30,
+                                  restSec: 15,
+                                  rounds: 8,
+                                ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('45/15'),
+                        selected: los.hiitWorkSec == 45 && los.hiitRestSec == 15,
+                        onSelected: los.hiitRunning
+                            ? null
+                            : (_) => los.setHiitPreset(
+                                  workSec: 45,
+                                  restSec: 15,
+                                  rounds: 10,
+                                ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: los.toggleHiit,
+                        icon: Icon(
+                          los.hiitRunning
+                              ? LucideIcons.pause
+                              : LucideIcons.play,
+                          size: 15,
+                        ),
+                        label: Text(los.hiitRunning ? 'Pause' : 'Start HIIT'),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton(
+                        onPressed: los.resetHiit,
+                        child: const Text('Reset'),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    onPressed: _toggle,
-                    icon: Icon(
-                      _running ? LucideIcons.pause : LucideIcons.play,
-                      size: 15,
-                    ),
-                    label: Text(_running ? 'Pause' : 'Start HIIT'),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () {
-                      _timer?.cancel();
-                      setState(() {
-                        _running = false;
-                        _curRound = 1;
-                        _inWork = true;
-                        _rem = _workSec;
-                      });
-                    },
-                    child: const Text('Reset'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -2948,6 +3050,72 @@ class _FuelTab extends StatelessWidget {
             ],
           ),
         ),
+
+        // Today's Fuel Log (1-tap undo/delete accidental water, coffee, or protein taps!)
+        if (los.drinks.isNotEmpty || los.proteinLogs.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          ClayCard(
+            borderRadius: 24,
+            padding: const EdgeInsets.all(15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Recent Fuel Log (Tap × to Undo)',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                for (final d in los.drinks.take(6))
+                  Row(
+                    children: [
+                      Icon(LucideIcons.droplets,
+                          size: 14, color: const Color(0xFF249BB3)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${d.name} · ${d.ml}ml${d.caffeineMg > 0 ? ' · ${d.caffeineMg}mg' : ''}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      Text(
+                        DateFormat('HH:mm').format(d.timestamp),
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Delete drink',
+                        onPressed: () => los.deleteDrinkEntry(d.id),
+                        icon: Icon(LucideIcons.x, size: 13, color: p.textMuted),
+                      ),
+                    ],
+                  ),
+                for (final pr in los.proteinLogs.take(6))
+                  Row(
+                    children: [
+                      Icon(LucideIcons.utensils, size: 14, color: p.routine),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${pr.label} · ${pr.grams}g (${pr.calories} kcal)',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      Text(
+                        DateFormat('HH:mm').format(pr.timestamp),
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Delete fuel entry',
+                        onPressed: () => los.deleteProteinEntry(pr.id),
+                        icon: Icon(LucideIcons.x, size: 13, color: p.textMuted),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -2955,47 +3123,70 @@ class _FuelTab extends StatelessWidget {
   void _showCustomProteinDialog(BuildContext context) {
     final lbl = TextEditingController();
     final g = TextEditingController();
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Log Protein'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: lbl,
-              decoration: const InputDecoration(hintText: 'Meal name'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: g,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(hintText: 'Grams (e.g. 30)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Log Protein'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: lbl,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Meal name'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: g,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(hintText: 'Grams (e.g. 30)'),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ),
-          FilledButton(
-            onPressed: () {
-              final grams = int.tryParse(g.text.trim()) ?? 0;
-              if (grams > 0) {
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final grams = int.tryParse(g.text.trim()) ?? 0;
+                if (grams <= 0) {
+                  setS(() => errorMsg = 'Enter protein grams > 0.');
+                  return;
+                }
                 controller.lifeOs.logProtein(
                   label: lbl.text.trim().isEmpty ? 'Meal' : lbl.text.trim(),
                   grams: grams,
                 );
-              }
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Add'),
-          ),
-        ],
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Add'),
+            ),
+          ],
+        ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        lbl.dispose();
+        g.dispose();
+      });
+    });
   }
 }
 
@@ -3066,8 +3257,39 @@ class _RhythmAndCleanStreaksTab extends StatelessWidget {
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             tooltip: 'Reset streak',
-                            onPressed: () => los.resetCleanStreak(cs.id),
+                            onPressed: () async {
+                              final confirm = await showDialog<bool>(
+                                context: context,
+                                useRootNavigator: false,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Reset clean streak?'),
+                                  content: Text(
+                                    'Reset "${cs.title}" back to 0d 0h?',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(true),
+                                      child: const Text('Reset'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirm == true) los.resetCleanStreak(cs.id);
+                            },
                             icon: Icon(LucideIcons.rotateCcw,
+                                size: 14, color: p.textMuted),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: 'Delete clean streak',
+                            onPressed: () => los.deleteCleanStreak(cs.id),
+                            icon: Icon(LucideIcons.trash2,
                                 size: 14, color: p.textMuted),
                           ),
                         ],
@@ -3089,32 +3311,59 @@ class _RhythmAndCleanStreaksTab extends StatelessWidget {
 
   void _showAddCleanStreak(BuildContext context) {
     final ctrl = TextEditingController();
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Clean Streak'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            hintText: 'e.g. No Doomscrolling after 11 PM',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New Clean Streak'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. No Doomscrolling after 11 PM',
+                ),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter a habit name to track.');
+                  return;
+                }
+                controller.lifeOs.addCleanStreak(ctrl.text);
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Start'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              controller.lifeOs.addCleanStreak(ctrl.text);
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Start'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
+    });
   }
 }
 
@@ -3572,6 +3821,16 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                                   ),
                             ),
                           ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Delete sleep log',
+                          onPressed: () => los.deleteSleepEntry(entry.dateKey),
+                          icon: Icon(
+                            LucideIcons.trash2,
+                            size: 14,
+                            color: p.textMuted,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -3618,9 +3877,24 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                       color: item.isDoneOn(tk) ? p.routine : p.textMuted,
                     ),
                     title: Text(item.title),
-                    trailing: Text(
-                      item.isMorning ? 'AM' : 'PM',
-                      style: Theme.of(context).textTheme.labelSmall,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          item.isMorning ? 'AM' : 'PM',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Delete care item',
+                          onPressed: () => los.deleteCareItem(item.id),
+                          icon: Icon(
+                            LucideIcons.x,
+                            size: 14,
+                            color: p.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
             ],
@@ -3779,6 +4053,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
     final nameCtrl = TextEditingController();
     final promptCtrl = TextEditingController();
     var graceMins = 5;
+    String? errorMsg;
     const ideas = [
       ('Power Nap', 'Are you taking a power nap?', 5),
       ('Screen-Free Read', 'Still reading off-screen?', 5),
@@ -3813,6 +4088,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                             nameCtrl.text = idea.$1;
                             promptCtrl.text = idea.$2;
                             graceMins = idea.$3;
+                            errorMsg = null;
                           }),
                         ),
                       )
@@ -3835,6 +4111,17 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                     hintText: 'Are you still napping?',
                   ),
                 ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Text(
                   'Auto-confirm if no cancel after: ${graceMins}m',
@@ -3863,7 +4150,10 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
             ),
             FilledButton(
               onPressed: () {
-                if (nameCtrl.text.trim().isEmpty) return;
+                if (nameCtrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter a tracker name or pick a preset.');
+                  return;
+                }
                 widget.controller.lifeOs.addCustomIdleTracker(
                   name: nameCtrl.text,
                   promptQuestion: promptCtrl.text,
@@ -3876,12 +4166,18 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        nameCtrl.dispose();
+        promptCtrl.dispose();
+      });
+    });
   }
 
   void _showAddCareDialog(BuildContext context) {
     final ctrl = TextEditingController();
     var isMorning = true;
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
@@ -3890,13 +4186,26 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
           title: const Text('Add Care / Supplement'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: ctrl,
+                autofocus: true,
                 decoration: const InputDecoration(
                   hintText: 'e.g. Creatine 5g, Vitamin D3, SPF',
                 ),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               SegmentedButton<bool>(
                 segments: const [
@@ -3915,6 +4224,10 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
             ),
             FilledButton(
               onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter a supplement or care item name.');
+                  return;
+                }
                 widget.controller.lifeOs
                     .addCareItem(ctrl.text, isMorning: isMorning);
                 Navigator.of(ctx).pop();
@@ -3924,7 +4237,9 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
+    });
   }
 }
 

@@ -144,125 +144,17 @@ class _FocusTimerTab extends StatelessWidget {
 }
 
 /// Dedicated Top-Level Focus Song Player & Sound Studio (`Ambient` · `24/7 Radio` · `My Links`)
-/// with unified Multi-Layer Ambient Sliders synced 100% with TempoController!
+/// Opens straight into the unified Soundtrack Deck with zero duplicate/conflicting sliders.
 class _FocusAudioStudioTab extends StatelessWidget {
   const _FocusAudioStudioTab({required this.controller});
   final TempoController controller;
 
-  void _syncMixerToController() {
-    final los = controller.lifeOs;
-    final rain = los.mixerRain;
-    final brown = los.mixerBrown;
-    final drone = los.mixerDrone;
-    final peak = [rain, brown, drone].reduce((a, b) => a > b ? a : b);
-    if (peak <= 0.04) {
-      controller.setFocusSoundscape(FocusSoundscape.off);
-      return;
-    }
-    final mode = rain >= brown && rain >= drone
-        ? FocusSoundscape.rain
-        : (brown >= drone ? FocusSoundscape.brown : FocusSoundscape.drone);
-    controller.setFocusSoundscape(mode, previewNow: true, volume: peak);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final p = TempoPalette.of(context);
-    final los = controller.lifeOs;
-    final mixerCard = ClayCard(
-      borderRadius: 22,
-      elevation: 0.45,
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(LucideIcons.slidersHorizontal,
-                  size: 14, color: p.schedule),
-              const SizedBox(width: 7),
-              Text(
-                'Ambient Intensity Mixer',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          _MixerRow(
-            label: 'Soft Rain',
-            value: los.mixerRain,
-            color: const Color(0xFF249BB3),
-            onChanged: (v) {
-              los.setMixerLevels(rain: v);
-              _syncMixerToController();
-            },
-          ),
-          _MixerRow(
-            label: 'Warm Brown',
-            value: los.mixerBrown,
-            color: p.warning,
-            onChanged: (v) {
-              los.setMixerLevels(brown: v);
-              _syncMixerToController();
-            },
-          ),
-          _MixerRow(
-            label: 'Ceramic Drone',
-            value: los.mixerDrone,
-            color: p.schedule,
-            onChanged: (v) {
-              los.setMixerLevels(drone: v);
-              _syncMixerToController();
-            },
-          ),
-        ],
-      ),
-    );
     return FocusScreen(
       controller: controller,
       embeddedInShell: true,
       audioOnly: true,
-      audioHeader: mixerCard,
-    );
-  }
-}
-
-class _MixerRow extends StatelessWidget {
-  const _MixerRow({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.onChanged,
-  });
-
-  final String label;
-  final double value;
-  final Color color;
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 96,
-          child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-        ),
-        Expanded(
-          child: Slider(
-            value: value.clamp(0.0, 1.0),
-            activeColor: color,
-            onChanged: onChanged,
-          ),
-        ),
-        SizedBox(
-          width: 34,
-          child: Text(
-            '${(value * 100).round()}%',
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -400,6 +292,17 @@ class _ChainedRitualsTab extends StatelessWidget {
                         icon: const Icon(LucideIcons.play, size: 14),
                         label: const Text('Start'),
                       ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Delete stack',
+                        onPressed: () => los.deleteRitual(r.id),
+                        icon: Icon(
+                          LucideIcons.trash2,
+                          size: 15,
+                          color: p.textMuted,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -455,62 +358,87 @@ class _ChainedRitualsTab extends StatelessWidget {
     final stepsCtrl = TextEditingController(
       text: 'Drink Water (2), Deep Breath (3), Open Notes (5)',
     );
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Chained Ritual'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(hintText: 'Ritual name'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: stepsCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                hintText: 'Comma-separated steps: Title (mins)',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New Chained Ritual'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Ritual name'),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: stepsCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText: 'Comma-separated steps: Title (mins)',
+                ),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final raw = stepsCtrl.text.split(',');
+                final parsed = <RitualStepModel>[];
+                for (var i = 0; i < raw.length; i++) {
+                  final part = raw[i].trim();
+                  if (part.isEmpty) continue;
+                  final m = RegExp(r'\((\d+)\)').firstMatch(part);
+                  final mins = int.tryParse(m?.group(1) ?? '') ?? 5;
+                  final title = part.replaceAll(RegExp(r'\(\d+\)'), '').trim();
+                  parsed.add(
+                    RitualStepModel(
+                      id: 'rs_${DateTime.now().millisecondsSinceEpoch}_$i',
+                      title: title.isEmpty ? 'Step ${i + 1}' : title,
+                      durationSeconds: mins.clamp(1, 60) * 60,
+                    ),
+                  );
+                }
+                if (parsed.isEmpty) {
+                  setS(() => errorMsg = 'Add at least one step (e.g. Stretch (3)).');
+                  return;
+                }
+                controller.lifeOs.addRitual(
+                  nameCtrl.text.trim().isEmpty ? 'Focus Warm-Up' : nameCtrl.text,
+                  parsed,
+                );
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final raw = stepsCtrl.text.split(',');
-              final parsed = <RitualStepModel>[];
-              for (var i = 0; i < raw.length; i++) {
-                final part = raw[i].trim();
-                if (part.isEmpty) continue;
-                final m = RegExp(r'\((\d+)\)').firstMatch(part);
-                final mins = int.tryParse(m?.group(1) ?? '') ?? 5;
-                final title = part.replaceAll(RegExp(r'\(\d+\)'), '').trim();
-                parsed.add(
-                  RitualStepModel(
-                    id: 'rs_${DateTime.now().millisecondsSinceEpoch}_$i',
-                    title: title.isEmpty ? 'Step ${i + 1}' : title,
-                    durationSeconds: mins.clamp(1, 60) * 60,
-                  ),
-                );
-              }
-              controller.lifeOs.addRitual(
-                nameCtrl.text.trim().isEmpty ? 'Focus Warm-Up' : nameCtrl.text,
-                parsed,
-              );
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Save'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        nameCtrl.dispose();
+        stepsCtrl.dispose();
+      });
+    });
   }
 }
 
@@ -531,8 +459,12 @@ class _StudyFlashcardsTabState extends State<_StudyFlashcardsTab> {
     final p = TempoPalette.of(context);
     final los = widget.controller.lifeOs;
     final decks = los.flashcards.map((c) => c.deck).toSet().toList();
+    final effectiveDeck =
+        (_selectedDeck != null && decks.contains(_selectedDeck))
+            ? _selectedDeck
+            : null;
     final filtered = los.flashcards
-        .where((c) => _selectedDeck == null || c.deck == _selectedDeck)
+        .where((c) => effectiveDeck == null || c.deck == effectiveDeck)
         .toList();
     final due = filtered.where((c) => c.isDue()).toList();
     final current = due.isNotEmpty
@@ -640,6 +572,19 @@ class _StudyFlashcardsTabState extends State<_StudyFlashcardsTab> {
                         _flipped ? 'ANSWER' : 'TAP TO FLIP',
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Delete card',
+                        onPressed: () {
+                          los.deleteFlashcard(current.id);
+                          setState(() => _flipped = false);
+                        },
+                        icon: Icon(
+                          LucideIcons.trash2,
+                          size: 15,
+                          color: p.textMuted,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 28),
@@ -688,49 +633,76 @@ class _StudyFlashcardsTabState extends State<_StudyFlashcardsTab> {
     final deckCtrl = TextEditingController(text: _selectedDeck ?? 'Study');
     final frontCtrl = TextEditingController();
     final backCtrl = TextEditingController();
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Flashcard'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: deckCtrl,
-              decoration: const InputDecoration(hintText: 'Deck name'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New Flashcard'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: deckCtrl,
+                decoration: const InputDecoration(hintText: 'Deck name'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: frontCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Front / Question'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: backCtrl,
+                decoration: const InputDecoration(hintText: 'Back / Answer'),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: frontCtrl,
-              decoration: const InputDecoration(hintText: 'Front / Question'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: backCtrl,
-              decoration: const InputDecoration(hintText: 'Back / Answer'),
+            FilledButton(
+              onPressed: () {
+                if (frontCtrl.text.trim().isEmpty ||
+                    backCtrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter both a front question and back answer.');
+                  return;
+                }
+                widget.controller.lifeOs.addFlashcard(
+                  deck: deckCtrl.text,
+                  front: frontCtrl.text,
+                  back: backCtrl.text,
+                );
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Add Card'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              widget.controller.lifeOs.addFlashcard(
-                deck: deckCtrl.text,
-                front: frontCtrl.text,
-                back: backCtrl.text,
-              );
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Add Card'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        deckCtrl.dispose();
+        frontCtrl.dispose();
+        backCtrl.dispose();
+      });
+    });
   }
 }
 

@@ -211,7 +211,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), pasteCtrl.dispose);
+    });
 
     if (raw == null || raw.isEmpty) return;
     try {
@@ -361,7 +363,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), pasteCtrl.dispose);
+    });
     if (raw == null || raw.isEmpty) return;
     final count = await widget.controller.importIcsContent(raw);
     if (mounted) {

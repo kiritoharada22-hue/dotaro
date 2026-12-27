@@ -511,10 +511,26 @@ class _GoalsAndWheelTab extends StatelessWidget {
                                 .titleLarge
                                 ?.copyWith(color: col),
                           ),
-                          Icon(
-                            cd.pinned ? LucideIcons.pin : LucideIcons.calendar,
-                            size: 14,
-                            color: cd.pinned ? col : p.textMuted,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                cd.pinned
+                                    ? LucideIcons.pin
+                                    : LucideIcons.calendar,
+                                size: 14,
+                                color: cd.pinned ? col : p.textMuted,
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () => los.deleteCountdown(cd.id),
+                                child: Icon(
+                                  LucideIcons.x,
+                                  size: 14,
+                                  color: p.textMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -613,6 +629,16 @@ class _GoalsAndWheelTab extends StatelessWidget {
                               color: Color(g.pillar.accentHex),
                             ),
                       ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Delete goal',
+                        onPressed: () => los.deleteGoal(g.id),
+                        icon: Icon(
+                          LucideIcons.trash2,
+                          size: 14,
+                          color: p.textMuted,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -679,6 +705,7 @@ class _GoalsAndWheelTab extends StatelessWidget {
   void _showAddCountdownDialog(BuildContext context) {
     final titleCtrl = TextEditingController();
     var daysOut = 30;
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
@@ -687,23 +714,38 @@ class _GoalsAndWheelTab extends StatelessWidget {
           title: const Text('New D-Day Countdown'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: titleCtrl,
+                autofocus: true,
                 decoration: const InputDecoration(
                   hintText: 'e.g. Tokyo Trip, Finals, Marathon',
                 ),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('In $daysOut days'),
-                  Slider(
-                    min: 1,
-                    max: 365,
-                    value: daysOut.clamp(1, 365).toDouble(),
-                    onChanged: (v) => setS(() => daysOut = v.round()),
+                  Expanded(
+                    child: Slider(
+                      min: 1,
+                      max: 365,
+                      value: daysOut.clamp(1, 365).toDouble(),
+                      onChanged: (v) => setS(() => daysOut = v.round()),
+                    ),
                   ),
                 ],
               ),
@@ -716,13 +758,15 @@ class _GoalsAndWheelTab extends StatelessWidget {
             ),
             FilledButton(
               onPressed: () {
-                if (titleCtrl.text.trim().isNotEmpty) {
-                  controller.lifeOs.addCountdown(
-                    title: titleCtrl.text.trim(),
-                    targetDate: DateTime.now().add(Duration(days: daysOut)),
-                    pinned: true,
-                  );
+                if (titleCtrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter a countdown title.');
+                  return;
                 }
+                controller.lifeOs.addCountdown(
+                  title: titleCtrl.text.trim(),
+                  targetDate: DateTime.now().add(Duration(days: daysOut)),
+                  pinned: true,
+                );
                 Navigator.of(ctx).pop();
               },
               child: const Text('Save'),
@@ -730,13 +774,16 @@ class _GoalsAndWheelTab extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), titleCtrl.dispose);
+    });
   }
 
   void _showAddGoalDialog(BuildContext context) {
     final titleCtrl = TextEditingController();
     final msCtrl = TextEditingController();
     var pillar = LifePillar.work;
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
@@ -745,9 +792,11 @@ class _GoalsAndWheelTab extends StatelessWidget {
           title: const Text('New Life Goal'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: titleCtrl,
+                autofocus: true,
                 decoration: const InputDecoration(hintText: 'Goal title'),
               ),
               const SizedBox(height: 10),
@@ -770,6 +819,17 @@ class _GoalsAndWheelTab extends StatelessWidget {
                   hintText: 'Milestones (comma-separated)',
                 ),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -779,17 +839,19 @@ class _GoalsAndWheelTab extends StatelessWidget {
             ),
             FilledButton(
               onPressed: () {
-                if (titleCtrl.text.trim().isNotEmpty) {
-                  controller.lifeOs.addGoal(
-                    title: titleCtrl.text.trim(),
-                    pillar: pillar,
-                    milestoneTitles: msCtrl.text
-                        .split(',')
-                        .map((e) => e.trim())
-                        .where((e) => e.isNotEmpty)
-                        .toList(),
-                  );
+                if (titleCtrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter a goal title.');
+                  return;
                 }
+                controller.lifeOs.addGoal(
+                  title: titleCtrl.text.trim(),
+                  pillar: pillar,
+                  milestoneTitles: msCtrl.text
+                      .split(',')
+                      .map((e) => e.trim())
+                      .where((e) => e.isNotEmpty)
+                      .toList(),
+                );
                 Navigator.of(ctx).pop();
               },
               child: const Text('Create Goal'),
@@ -797,7 +859,12 @@ class _GoalsAndWheelTab extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleCtrl.dispose();
+        msCtrl.dispose();
+      });
+    });
   }
 }
 
@@ -944,6 +1011,7 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
     final ctrl = TextEditingController();
     const swatches = [0xFF6661E8, 0xFFEC6454, 0xFF2DA87F, 0xFFD99B2E, 0xFF9B63E8, 0xFF249BB3];
     var picked = swatches.first;
+    String? errorMsg;
     showDialog<void>(
       context: context,
       useRootNavigator: false,
@@ -952,11 +1020,24 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
           title: const Text('New Custom Tag'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: ctrl,
+                autofocus: true,
                 decoration: const InputDecoration(hintText: 'e.g. Side Project'),
               ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Wrap(
                 spacing: 10,
@@ -988,6 +1069,10 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
             ),
             FilledButton(
               onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  setS(() => errorMsg = 'Enter a tag name.');
+                  return;
+                }
                 controller.lifeOs.addCustomTag(ctrl.text, picked);
                 Navigator.of(ctx).pop();
               },
@@ -996,6 +1081,8 @@ class _LibraryWithCustomTagsTab extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose);
+    });
   }
 }
