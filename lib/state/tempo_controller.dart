@@ -1880,6 +1880,7 @@ class TempoController extends ChangeNotifier {
     _focusItemId = null;
     AmbientSoundService.stop();
     await FocusAudioService.instance.stop();
+    await notifications.cancelFocusTimerAlert();
     await LiveActivityService.endAll();
     try {
       final prefs = await SharedPreferences.getInstance();

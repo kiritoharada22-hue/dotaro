@@ -144,18 +144,20 @@ class TimetablePhotoService {
     try {
       final bytes = await image.readAsBytes();
       final b64 = base64Encode(bytes);
-      final res = await http.post(
-        Uri.parse(settings.ocrApiEndpoint.trim()),
-        headers: {
-          'Content-Type': 'application/json',
-          if (settings.ocrApiKey.trim().isNotEmpty)
-            'Authorization': 'Bearer ${settings.ocrApiKey.trim()}',
-        },
-        body: jsonEncode({
-          'imageBase64': b64,
-          'fileName': image.name,
-        }),
-      );
+      final res = await http
+          .post(
+            Uri.parse(settings.ocrApiEndpoint.trim()),
+            headers: {
+              'Content-Type': 'application/json',
+              if (settings.ocrApiKey.trim().isNotEmpty)
+                'Authorization': 'Bearer ${settings.ocrApiKey.trim()}',
+            },
+            body: jsonEncode({
+              'imageBase64': b64,
+              'fileName': image.name,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(res.body);
         if (decoded is Map && decoded['text'] is String) {

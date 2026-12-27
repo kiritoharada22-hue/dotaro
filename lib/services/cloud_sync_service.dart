@@ -60,14 +60,16 @@ class CloudSyncService {
       final uri = Uri.parse(
         '${_baseUrl(settings)}/auth/v1/token?grant_type=password',
       );
-      final res = await _client.post(
-        uri,
-        headers: {
-          'apikey': settings.supabaseAnonKey.trim(),
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({'email': email.trim(), 'password': password}),
-      );
+      final res = await _client
+          .post(
+            uri,
+            headers: {
+              'apikey': settings.supabaseAnonKey.trim(),
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'email': email.trim(), 'password': password}),
+          )
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final token = data['access_token'] as String?;
@@ -104,7 +106,9 @@ class CloudSyncService {
       final itemsUri = Uri.parse(
         '$base/rest/v1/tempo_items?workspace_key=eq.${Uri.encodeComponent(workspace)}&select=*',
       );
-      final pullRes = await _client.get(itemsUri, headers: headers);
+      final pullRes = await _client
+          .get(itemsUri, headers: headers)
+          .timeout(const Duration(seconds: 20));
       if (pullRes.statusCode < 200 || pullRes.statusCode >= 300) {
         return CloudSyncReport(
           success: false,
@@ -140,11 +144,13 @@ class CloudSyncService {
       }
 
       if (toPush.isNotEmpty) {
-        final pushRes = await _client.post(
-          Uri.parse('$base/rest/v1/tempo_items?on_conflict=id'),
-          headers: headers,
-          body: jsonEncode(toPush),
-        );
+        final pushRes = await _client
+            .post(
+              Uri.parse('$base/rest/v1/tempo_items?on_conflict=id'),
+              headers: headers,
+              body: jsonEncode(toPush),
+            )
+            .timeout(const Duration(seconds: 20));
         if (pushRes.statusCode < 200 || pushRes.statusCode >= 300) {
           return CloudSyncReport(
             success: false,
@@ -157,7 +163,9 @@ class CloudSyncService {
       final compUri = Uri.parse(
         '$base/rest/v1/tempo_completions?workspace_key=eq.${Uri.encodeComponent(workspace)}&select=*',
       );
-      final compPullRes = await _client.get(compUri, headers: headers);
+      final compPullRes = await _client
+          .get(compUri, headers: headers)
+          .timeout(const Duration(seconds: 20));
       var pulledComps = 0;
       var pushedComps = 0;
       if (compPullRes.statusCode >= 200 && compPullRes.statusCode < 300) {
@@ -192,11 +200,13 @@ class CloudSyncService {
           }
         }
         if (compToPush.isNotEmpty) {
-          await _client.post(
-            Uri.parse('$base/rest/v1/tempo_completions?on_conflict=id'),
-            headers: headers,
-            body: jsonEncode(compToPush),
-          );
+          await _client
+              .post(
+                Uri.parse('$base/rest/v1/tempo_completions?on_conflict=id'),
+                headers: headers,
+                body: jsonEncode(compToPush),
+              )
+              .timeout(const Duration(seconds: 20));
           pushedComps = compToPush.length;
         }
       }
@@ -231,15 +241,17 @@ class CloudSyncService {
     final code =
         'DOTARO-${1000 + rng.nextInt(8999)}-${String.fromCharCode(65 + rng.nextInt(26))}${String.fromCharCode(65 + rng.nextInt(26))}';
     try {
-      final res = await _client.post(
-        Uri.parse('${_baseUrl(settings)}/rest/v1/tempo_shares'),
-        headers: _headers(settings),
-        body: jsonEncode({
-          'share_code': code,
-          'title': title,
-          'payload_json': backupJson,
-        }),
-      );
+      final res = await _client
+          .post(
+            Uri.parse('${_baseUrl(settings)}/rest/v1/tempo_shares'),
+            headers: _headers(settings),
+            body: jsonEncode({
+              'share_code': code,
+              'title': title,
+              'payload_json': backupJson,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return (true, code);
       }
@@ -260,7 +272,9 @@ class CloudSyncService {
       final uri = Uri.parse(
         '${_baseUrl(settings)}/rest/v1/tempo_shares?share_code=eq.${Uri.encodeComponent(shareCode.trim().toUpperCase())}&select=payload_json',
       );
-      final res = await _client.get(uri, headers: _headers(settings));
+      final res = await _client
+          .get(uri, headers: _headers(settings))
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final list = jsonDecode(res.body) as List<dynamic>;
         if (list.isEmpty) return (false, 'Share code not found.');

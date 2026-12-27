@@ -51,10 +51,12 @@ class GoogleCalendarService {
         '&timeMin=${Uri.encodeComponent(now)}'
         '&timeMax=${Uri.encodeComponent(until)}&maxResults=40',
       );
-      final res = await _client.get(
-        uri,
-        headers: {'Authorization': 'Bearer $token'},
-      );
+      final res = await _client
+          .get(
+            uri,
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return GoogleCalendarSyncResult(
           success: false,
@@ -128,22 +130,24 @@ class GoogleCalendarService {
         final end =
             (item.endAt ?? item.startAt!.add(const Duration(hours: 1))).toUtc();
         final rrule = _buildRRule(item.repeatRule);
-        final res = await _client.post(
-          Uri.parse(
-            'https://www.googleapis.com/calendar/v3/calendars/primary/events',
-          ),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'summary': item.title,
-            'description': item.notes,
-            'start': {'dateTime': start.toIso8601String()},
-            'end': {'dateTime': end.toIso8601String()},
-            if (rrule != null) 'recurrence': [rrule],
-          }),
-        );
+        final res = await _client
+            .post(
+              Uri.parse(
+                'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+              ),
+              headers: {
+                'Authorization': 'Bearer $token',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({
+                'summary': item.title,
+                'description': item.notes,
+                'start': {'dateTime': start.toIso8601String()},
+                'end': {'dateTime': end.toIso8601String()},
+                if (rrule != null) 'recurrence': [rrule],
+              }),
+            )
+            .timeout(const Duration(seconds: 20));
         if (res.statusCode >= 200 && res.statusCode < 300) {
           pushed++;
           try {
