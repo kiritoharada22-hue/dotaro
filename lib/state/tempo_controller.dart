@@ -799,6 +799,8 @@ class TempoController extends ChangeNotifier {
   void dispose() {
     AmbientSoundService.stop();
     lifeOs.dispose();
+    cloudSync.dispose();
+    googleCalendar.dispose();
     _syncDebounce?.cancel();
     _focusTicker?.cancel();
     _itemsSub?.cancel();
@@ -869,6 +871,7 @@ class TempoController extends ChangeNotifier {
       final world = DotaroWorld.fromKey(parts.first);
       final rawSub = parts.length > 1 ? parts[1] : '';
       final sub = switch (rawSub) {
+        'flow' => 'Flow',
         'money' => 'Money',
         'circle' => 'Circle',
         'rest' => 'Rest',

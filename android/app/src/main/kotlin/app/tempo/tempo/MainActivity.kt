@@ -101,8 +101,10 @@ class MainActivity : FlutterActivity() {
         DotaroAudioEngine.onStreamStateChanged = null
         DotaroAudioEngine.onRemoteCommand = null
         DotaroAudioEngine.onPositionUpdate = null
-        DotaroAudioEngine.stopAmbient()
-        DotaroAudioEngine.stopStream()
+        if (isFinishing && !isChangingConfigurations) {
+            DotaroAudioEngine.stopAmbient()
+            DotaroAudioEngine.stopStream()
+        }
         super.onDestroy()
     }
 }

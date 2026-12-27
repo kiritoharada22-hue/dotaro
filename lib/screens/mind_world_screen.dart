@@ -1374,6 +1374,7 @@ class _KilnSanctuaryTab extends StatelessWidget {
     final p = TempoPalette.of(context);
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: false,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),

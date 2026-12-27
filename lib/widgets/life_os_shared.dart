@@ -254,6 +254,7 @@ class AllToolsBentoSheet extends StatefulWidget {
   }) {
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: false,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AllToolsBentoSheet(controller: controller),
@@ -833,6 +834,7 @@ class SundayWeeklyReviewSheet extends StatefulWidget {
   }) {
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: false,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => SundayWeeklyReviewSheet(controller: controller),

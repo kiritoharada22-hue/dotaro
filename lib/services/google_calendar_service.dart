@@ -30,6 +30,8 @@ class GoogleCalendarService {
   final http.Client _client;
   static const _uuid = Uuid();
 
+  void dispose() => _client.close();
+
   Future<GoogleCalendarSyncResult> importUpcomingEvents(
     AppSettings settings,
   ) async {

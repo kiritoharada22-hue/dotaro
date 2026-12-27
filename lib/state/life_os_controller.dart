@@ -1797,6 +1797,12 @@ class LifeOsController extends ChangeNotifier {
     return log;
   }
 
+  Future<void> deleteRunSession(String id) async {
+    _runHistory = _runHistory.where((r) => r.id != id).toList();
+    notifyListeners();
+    await _persist(immediate: true);
+  }
+
   void _syncRunDynamicIsland() {
     if (!_runActive) return;
     final elapsed = _computeRunElapsedSec();

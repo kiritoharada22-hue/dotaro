@@ -1496,7 +1496,21 @@ class _DotaroDayRibbonPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DotaroDayRibbonPainter old) => true;
+  bool shouldRepaint(covariant _DotaroDayRibbonPainter old) {
+    if (old.palette.isDark != palette.isDark ||
+        old.palette.schedule != palette.schedule ||
+        old.beads.length != beads.length) {
+      return true;
+    }
+    for (var i = 0; i < beads.length; i++) {
+      if (old.beads[i].color != beads[i].color ||
+          old.beads[i].done != beads[i].done ||
+          old.beads[i].isFocal != beads[i].isFocal) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 class _HolidayStageCard extends StatelessWidget {

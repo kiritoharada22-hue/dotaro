@@ -1887,6 +1887,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                       ),
                     ),
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: 'Share Run Motion / Card',
                       onPressed: () => RunShareStudioSheet.show(
                         context,
@@ -1897,6 +1898,40 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                         LucideIcons.share2,
                         size: 16,
                         color: Color(0xFFFC4C02),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Delete run',
+                      onPressed: () async {
+                        final confirm = await showDialog<bool>(
+                          context: context,
+                          useRootNavigator: false,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Delete this run?'),
+                            content: Text(
+                              'Remove "${r.title}" (${r.distanceKm.toStringAsFixed(2)} km) from Past Runs?',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.of(ctx).pop(true),
+                                child: const Text('Delete'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirm == true) {
+                          await los.deleteRunSession(r.id);
+                        }
+                      },
+                      icon: Icon(
+                        LucideIcons.trash2,
+                        size: 15,
+                        color: p.textMuted,
                       ),
                     ),
                   ],

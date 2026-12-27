@@ -36,6 +36,7 @@ final class DotaroAudioEngine {
   private var currentArtwork: MPMediaItemArtwork?
   private var currentHasQueue: Bool = false
   private var currentArtworkUrl: String?
+  private var hasStartedPlayingCurrentItem: Bool = false
   private var wasAmbientRunningBeforeInterrupt: Bool = false
   private var wasStreamPlayingBeforeInterrupt: Bool = false
   private var observersRegistered: Bool = false
@@ -291,6 +292,9 @@ final class DotaroAudioEngine {
     audioEngine = nil
     sourceNode = nil
     activeAmbientMode = nil
+    if streamPlayer == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
   }
 
   private func currentElapsedSeconds() -> Double {
@@ -406,39 +410,54 @@ final class DotaroAudioEngine {
     currentStreamDuration = max(0.0, durationSeconds)
     currentStreamIsLive = !mediaUrl.isFileURL && durationSeconds <= 1.0
     currentHasQueue = hasQueue
+    hasStartedPlayingCurrentItem = false
 
-    let item = AVPlayerItem(url: mediaUrl)
+    let item: AVPlayerItem
+    if !mediaUrl.isFileURL {
+      let headers = [
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+      ]
+      let asset = AVURLAsset(url: mediaUrl, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+      item = AVPlayerItem(asset: asset)
+    } else {
+      item = AVPlayerItem(url: mediaUrl)
+    }
     let player = AVPlayer(playerItem: item)
     player.volume = streamVolume
 
     itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
-      guard let self = self else { return }
-      if observed.status == .failed {
-        self.updateNowPlaying(rate: 0.0)
-        self.onStreamStateChanged?("error")
-      } else if observed.status == .readyToPlay {
-        let rate = self.streamPlayer?.timeControlStatus == .playing ? 1.0 : 0.0
-        self.updateNowPlaying(rate: rate)
+      DispatchQueue.main.async {
+        guard let self = self, self.streamPlayer?.currentItem === observed else { return }
+        if observed.status == .failed {
+          self.updateNowPlaying(rate: 0.0)
+          self.onStreamStateChanged?("error")
+        } else if observed.status == .readyToPlay {
+          let rate = self.streamPlayer?.timeControlStatus == .playing ? 1.0 : 0.0
+          self.updateNowPlaying(rate: rate)
+        }
       }
     }
 
     timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] observed, _ in
-      guard let self = self else { return }
-      switch observed.timeControlStatus {
-      case .playing:
-        self.updateNowPlaying(rate: 1.0)
-        self.onStreamStateChanged?("playing")
-      case .waitingToPlayAtSpecifiedRate:
-        self.onStreamStateChanged?("buffering")
-      case .paused:
-        if observed.currentItem?.status == .failed {
-          self.onStreamStateChanged?("error")
-        } else if self.streamPlayer === observed {
-          self.updateNowPlaying(rate: 0.0)
-          self.onStreamStateChanged?("paused")
+      DispatchQueue.main.async {
+        guard let self = self, self.streamPlayer === observed else { return }
+        switch observed.timeControlStatus {
+        case .playing:
+          self.hasStartedPlayingCurrentItem = true
+          self.updateNowPlaying(rate: 1.0)
+          self.onStreamStateChanged?("playing")
+        case .waitingToPlayAtSpecifiedRate:
+          self.onStreamStateChanged?("buffering")
+        case .paused:
+          if observed.currentItem?.status == .failed {
+            self.onStreamStateChanged?("error")
+          } else if self.hasStartedPlayingCurrentItem {
+            self.updateNowPlaying(rate: 0.0)
+            self.onStreamStateChanged?("paused")
+          }
+        @unknown default:
+          break
         }
-      @unknown default:
-        break
       }
     }
 
@@ -506,6 +525,7 @@ final class DotaroAudioEngine {
     artworkTask = nil
     currentArtworkUrl = nil
     currentArtwork = nil
+    hasStartedPlayingCurrentItem = false
     if let token = timeObserverToken, let p = streamPlayer {
       p.removeTimeObserver(token)
     }

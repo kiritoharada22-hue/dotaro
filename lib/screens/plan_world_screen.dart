@@ -284,6 +284,7 @@ class _EisenhowerMatrixTab extends StatelessWidget {
     final p = TempoPalette.of(context);
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: false,
       backgroundColor: Colors.transparent,
       builder: (_) => Container(
         padding: const EdgeInsets.all(20),
@@ -877,7 +878,14 @@ class _LifeWheelPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _LifeWheelPainter old) => true;
+  bool shouldRepaint(covariant _LifeWheelPainter old) {
+    if (old.gridColor != gridColor || old.accent != accent) return true;
+    if (old.scores.length != scores.length) return true;
+    for (final entry in scores.entries) {
+      if (old.scores[entry.key] != entry.value) return true;
+    }
+    return false;
+  }
 }
 
 class _LibraryWithCustomTagsTab extends StatelessWidget {

@@ -19,6 +19,7 @@ import android.media.MediaMetadata
 import android.media.MediaPlayer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -509,7 +510,15 @@ object DotaroAudioEngine {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(url)
+                val ctx = appContext
+                if (ctx != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    val headers = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                    )
+                    setDataSource(ctx, Uri.parse(url), headers)
+                } else {
+                    setDataSource(url)
+                }
                 setVolume(streamVolume, streamVolume)
                 setOnPreparedListener { player ->
                     if (streamGeneration.get() != myGen) {

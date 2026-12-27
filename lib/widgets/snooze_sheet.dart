@@ -44,6 +44,7 @@ Future<DateTime?> showSmartSnoozeSheet(
 
   return showModalBottomSheet<DateTime>(
     context: context,
+    useRootNavigator: false,
     backgroundColor: Colors.transparent,
     builder: (ctx) {
       final p = TempoPalette.of(ctx);

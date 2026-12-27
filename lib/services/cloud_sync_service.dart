@@ -30,6 +30,8 @@ class CloudSyncService {
 
   final http.Client _client;
 
+  void dispose() => _client.close();
+
   Map<String, String> _headers(AppSettings settings) {
     final token = settings.supabaseAccessToken.trim().isNotEmpty
         ? settings.supabaseAccessToken.trim()
