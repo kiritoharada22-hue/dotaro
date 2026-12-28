@@ -363,6 +363,7 @@ async def _ensure_cached_m4a(video_id: str) -> Path:
     return path
 
 
+@app.get("/")
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {
@@ -657,3 +658,10 @@ async def _http_exc_handler(_: Request, exc: HTTPException) -> JSONResponse:
         content={"error": exc.detail},
         headers=exc.headers,
     )
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.environ.get("PORT", "8787"))
+    uvicorn.run(app, host="0.0.0.0", port=port, workers=1)
