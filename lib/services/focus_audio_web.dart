@@ -20,13 +20,24 @@ Future<bool> playStreamUrl(
   String? artworkUrl,
   double durationSeconds = 0.0,
   bool hasQueue = false,
+  String? authHeader,
   required double volume,
   void Function(String state)? onStateChanged,
 }) async {
   try {
     await stopStreamUrl();
+    var effectiveUrl = url;
+    if (authHeader != null && authHeader.startsWith('Bearer ')) {
+      final token = authHeader.substring(7).trim();
+      final parsed = Uri.tryParse(url);
+      if (parsed != null && token.isNotEmpty && !parsed.queryParameters.containsKey('token')) {
+        effectiveUrl = parsed.replace(
+          queryParameters: {...parsed.queryParameters, 'token': token},
+        ).toString();
+      }
+    }
     final audio = web.HTMLAudioElement();
-    audio.src = url;
+    audio.src = effectiveUrl;
     audio.crossOrigin = 'anonymous';
     audio.volume = volume.clamp(0.0, 1.0);
     audio.preload = 'none';

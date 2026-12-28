@@ -52,6 +52,7 @@ Future<bool> playStreamUrl(
   String? artworkUrl,
   double durationSeconds = 0.0,
   bool hasQueue = false,
+  String? authHeader,
   required double volume,
   void Function(String state)? onStateChanged,
 }) async {
@@ -67,6 +68,8 @@ Future<bool> playStreamUrl(
           'artworkUrl': artworkUrl,
           'durationSeconds': durationSeconds,
           'hasQueue': hasQueue,
+          if (authHeader != null && authHeader.isNotEmpty)
+            'authHeader': authHeader,
           'volume': volume.clamp(0.0, 1.0),
         }) ??
         false;

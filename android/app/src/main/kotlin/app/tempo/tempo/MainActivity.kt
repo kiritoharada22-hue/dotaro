@@ -79,13 +79,14 @@ class MainActivity : FlutterActivity() {
                     val artworkUrl = call.argument<String>("artworkUrl")
                     val durationSeconds = call.argument<Double>("durationSeconds") ?: 0.0
                     val hasQueue = call.argument<Boolean>("hasQueue") ?: false
+                    val authHeader = call.argument<String>("authHeader")
                     val volume = call.argument<Double>("volume") ?: 0.72
                     if (url.isNullOrBlank()) {
                         result.success(false)
                     } else {
                         result.success(
                             DotaroAudioEngine.playStream(
-                                url, title, artist, artworkUrl, durationSeconds, hasQueue, volume
+                                url, title, artist, artworkUrl, durationSeconds, hasQueue, volume, authHeader
                             )
                         )
                     }

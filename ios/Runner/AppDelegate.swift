@@ -376,6 +376,7 @@ import WidgetKit
       let artworkUrl = args?["artworkUrl"] as? String
       let durationSeconds = (args?["durationSeconds"] as? NSNumber)?.doubleValue ?? 0.0
       let hasQueue = (args?["hasQueue"] as? Bool) ?? false
+      let authHeader = args?["authHeader"] as? String
       let volume = (args?["volume"] as? NSNumber)?.doubleValue ?? 0.72
       result(
         DotaroAudioEngine.shared.playStream(
@@ -385,6 +386,7 @@ import WidgetKit
           artworkUrl: artworkUrl,
           durationSeconds: durationSeconds,
           hasQueue: hasQueue,
+          authHeader: authHeader,
           volume: volume
         )
       )

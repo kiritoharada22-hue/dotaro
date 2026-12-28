@@ -400,6 +400,7 @@ final class DotaroAudioEngine {
     artworkUrl: String?,
     durationSeconds: Double,
     hasQueue: Bool,
+    authHeader: String?,
     volume: Double
   ) -> Bool {
     stopStream()
@@ -432,9 +433,12 @@ final class DotaroAudioEngine {
 
     let item: AVPlayerItem
     if !mediaUrl.isFileURL {
-      let headers = [
+      var headers = [
         "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
       ]
+      if let auth = authHeader, !auth.isEmpty {
+        headers["Authorization"] = auth
+      }
       let asset = AVURLAsset(url: mediaUrl, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
       item = AVPlayerItem(asset: asset)
     } else {

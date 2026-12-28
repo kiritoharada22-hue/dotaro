@@ -506,7 +506,8 @@ object DotaroAudioEngine {
         artworkUrl: String?,
         durationSeconds: Double,
         hasQueue: Boolean,
-        volume: Double
+        volume: Double,
+        authHeader: String? = null
     ): Boolean {
         stopStream()
         val myGen = streamGeneration.incrementAndGet()
@@ -544,9 +545,12 @@ object DotaroAudioEngine {
                 )
                 val ctx = appContext
                 if (ctx != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                    val headers = mapOf(
+                    val headers = mutableMapOf(
                         "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
                     )
+                    if (!authHeader.isNullOrBlank()) {
+                        headers["Authorization"] = authHeader
+                    }
                     setDataSource(ctx, Uri.parse(url), headers)
                 } else {
                     setDataSource(url)

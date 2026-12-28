@@ -976,6 +976,8 @@ class AppSettings {
     this.googleClientId = '',
     this.ocrApiEndpoint = '',
     this.ocrApiKey = '',
+    this.audioServerUrl = '',
+    this.audioServerToken = '',
     this.lastSyncedAt,
     this.phoneFrameOnWeb = true,
     this.soundEffectsEnabled = true,
@@ -1018,6 +1020,8 @@ class AppSettings {
   final String googleClientId;
   final String ocrApiEndpoint;
   final String ocrApiKey;
+  final String audioServerUrl;
+  final String audioServerToken;
   final DateTime? lastSyncedAt;
   final bool phoneFrameOnWeb;
   final bool soundEffectsEnabled;
@@ -1054,6 +1058,8 @@ class AppSettings {
 
   bool get hasGoogleCalendarConfig => googleCalendarToken.trim().isNotEmpty;
 
+  bool get hasAudioServerConfig => audioServerUrl.trim().isNotEmpty;
+
   AppSettings copyWith({
     ThemeMode? themeMode,
     String? themePreset,
@@ -1081,6 +1087,8 @@ class AppSettings {
     String? googleClientId,
     String? ocrApiEndpoint,
     String? ocrApiKey,
+    String? audioServerUrl,
+    String? audioServerToken,
     DateTime? lastSyncedAt,
     bool? phoneFrameOnWeb,
     bool? soundEffectsEnabled,
@@ -1129,6 +1137,8 @@ class AppSettings {
       googleClientId: googleClientId ?? this.googleClientId,
       ocrApiEndpoint: ocrApiEndpoint ?? this.ocrApiEndpoint,
       ocrApiKey: ocrApiKey ?? this.ocrApiKey,
+      audioServerUrl: audioServerUrl ?? this.audioServerUrl,
+      audioServerToken: audioServerToken ?? this.audioServerToken,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       phoneFrameOnWeb: phoneFrameOnWeb ?? this.phoneFrameOnWeb,
       soundEffectsEnabled: soundEffectsEnabled ?? this.soundEffectsEnabled,
@@ -1190,6 +1200,8 @@ class AppSettings {
         'googleClientId': googleClientId,
         'ocrApiEndpoint': ocrApiEndpoint,
         'ocrApiKey': ocrApiKey,
+        'audioServerUrl': audioServerUrl,
+        'audioServerToken': audioServerToken,
         'lastSyncedAt': lastSyncedAt?.toIso8601String(),
         'showSampleBanner': showSampleBanner,
         'dailyEnergyKey': dailyEnergyKey,
@@ -1253,6 +1265,8 @@ class AppSettings {
       googleClientId: json['googleClientId'] as String? ?? '',
       ocrApiEndpoint: json['ocrApiEndpoint'] as String? ?? '',
       ocrApiKey: json['ocrApiKey'] as String? ?? '',
+      audioServerUrl: json['audioServerUrl'] as String? ?? '',
+      audioServerToken: json['audioServerToken'] as String? ?? '',
       lastSyncedAt: json['lastSyncedAt'] != null
           ? DateTime.tryParse(json['lastSyncedAt'] as String)
           : null,

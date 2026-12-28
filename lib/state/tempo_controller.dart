@@ -745,6 +745,10 @@ class TempoController extends ChangeNotifier {
       } catch (_) {}
     }
     SoundHaptics.enabled = settings.soundEffectsEnabled;
+    FocusAudioService.instance.configureAudioServer(
+      url: settings.audioServerUrl,
+      token: settings.audioServerToken,
+    );
     _focusTotalSeconds = settings.pomodoroWorkMinutes * 60;
     _focusPausedRemaining = _focusTotalSeconds;
     _focusPresetIndex = settings.pomodoroWorkMinutes >= 45 ? 1 : 0;
@@ -920,6 +924,10 @@ class TempoController extends ChangeNotifier {
   Future<void> updateSettings(AppSettings next) async {
     settingsListenable.value = next;
     SoundHaptics.enabled = next.soundEffectsEnabled;
+    FocusAudioService.instance.configureAudioServer(
+      url: next.audioServerUrl,
+      token: next.audioServerToken,
+    );
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_settingsKey, jsonEncode(next.toJson()));
     _scheduleSyncOutputs();

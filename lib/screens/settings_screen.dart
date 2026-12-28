@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../domain/life_os_models.dart';
 import '../services/backup_service.dart';
+import '../services/song_resolver_service.dart';
 import '../services/sound_haptics.dart';
 import '../state/tempo_controller.dart';
 import '../theme/tempo_theme.dart';
@@ -629,6 +630,146 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Future<void>.delayed(const Duration(milliseconds: 400), pinCtrl.dispose);
     });
     return verified == true;
+  }
+
+  Future<void> _openAudioServerDialog() async {
+    final s = widget.controller.settings;
+    final urlCtrl = TextEditingController(text: s.audioServerUrl);
+    final tokenCtrl = TextEditingController(text: s.audioServerToken);
+    bool testing = false;
+    AudioServerHealth? lastHealth;
+
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Private Audio Server (Optional)'),
+          content: SizedBox(
+            width: 350,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Connect your own self-hosted dotaro_audio_server (PC + Tailscale, spare Android Termux, or VPS) for ad-free Lock Screen YouTube & Spotify audio. Leave empty to use Dotaro\'s built-in full-track in-app player.',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: urlCtrl,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: 'Server URL',
+                      hintText: 'http://100.x.y.z:8787 or https://...',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: tokenCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'API Token (optional)',
+                      hintText: 'Your API_TOKEN secret',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: testing
+                            ? null
+                            : () async {
+                                setS(() {
+                                  testing = true;
+                                  lastHealth = null;
+                                });
+                                final res =
+                                    await SongResolverService.testServerConnection(
+                                  AudioServerConfig(
+                                    url: urlCtrl.text.trim(),
+                                    token: tokenCtrl.text.trim(),
+                                  ),
+                                );
+                                if (ctx.mounted) {
+                                  setS(() {
+                                    testing = false;
+                                    lastHealth = res;
+                                  });
+                                }
+                              },
+                        icon: testing
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(LucideIcons.activity, size: 15),
+                        label: Text(testing ? 'Testing...' : 'Test Connection'),
+                      ),
+                    ],
+                  ),
+                  if (lastHealth != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      lastHealth!.message,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: lastHealth!.ok
+                            ? const Color(0xFF2F8F63)
+                            : Theme.of(ctx).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (s.hasAudioServerConfig)
+              TextButton(
+                onPressed: () async {
+                  await widget.controller.updateSettings(
+                    s.copyWith(audioServerUrl: '', audioServerToken: ''),
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: Text(
+                  'Disconnect',
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final cfg = AudioServerConfig(
+                  url: urlCtrl.text.trim(),
+                  token: tokenCtrl.text.trim(),
+                );
+                await widget.controller.updateSettings(
+                  s.copyWith(
+                    audioServerUrl: cfg.normalizedBaseUrl,
+                    audioServerToken: tokenCtrl.text.trim(),
+                  ),
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        urlCtrl.dispose();
+        tokenCtrl.dispose();
+      });
+    });
   }
 
   int _themeModeIndex(ThemeMode mode) {
@@ -1331,6 +1472,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               const Divider(height: 24),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(LucideIcons.headphones, color: p.schedule),
+                title: const Text('Private Audio Server (Optional)'),
+                subtitle: Text(
+                  s.hasAudioServerConfig
+                      ? 'Connected · Lock Screen YouTube & Spotify audio'
+                      : 'Optional · upgrades My Links to ad-free Lock Screen audio',
+                ),
+                trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                onTap: _openAudioServerDialog,
+              ),
               Builder(
                 builder: (syncCtx) => ListTile(
                   contentPadding: EdgeInsets.zero,

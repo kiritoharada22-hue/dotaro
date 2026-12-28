@@ -1,26 +1,52 @@
 # Dotaro Private Audio Server (Tier 3)
 
-Lightweight FastAPI + `yt-dlp` audio server that streams clean, RFC 7233 `HTTP 206` AAC `.m4a` audio to Dotaro's native iOS `AVPlayer` and Android `MediaPlayer` (Spotify-style Lock Screen cover artwork, live scrubber, AirPods Prev/Next, and screen-off playback).
+Lightweight FastAPI + `yt-dlp` audio server that streams clean, RFC 7233 `HTTP 206` AAC `.m4a` audio to Dotaro's native iOS `AVPlayer` and Android `MediaPlayer` (Spotify-style Lock Screen cover artwork, live scrubber, AirPods Prev/Next, ad-free, and screen-off playback).
 
-## 3-Minute Free Deploy on Render.com (No Credit Card)
+---
 
-1. Sign in at **https://dashboard.render.com** with GitHub.
-2. Click **New + -> Web Service** -> select your `dotaro` repository.
-3. Configure:
-   - **Name:** `dotaro-audio` (or any name)
-   - **Root Directory:** `dotaro_audio_server`
-   - **Runtime:** `Docker`
-   - **Instance Type:** `Free` (\$0/month)
-4. Under **Environment Variables**, add:
-   - `API_TOKEN` = any secret password you choose (e.g. a 32-char random token)
-   - *(Recommended for cloud hosts)* `YT_COOKIES_B64` = base64-encoded Netscape `cookies.txt` exported from a secondary YouTube account
-5. Click **Create Web Service**.
-6. Once live, copy your `https://<name>.onrender.com` URL and `API_TOKEN` into **Dotaro -> Settings -> Private Audio Server** and tap **Test Connection**.
+## Option 1: Windows PC + Free Tailscale (\$0 Forever, Zero Credit Card)
 
-## Local Run (Windows / macOS / Linux)
+Works on **both Wi-Fi and 4G/5G anywhere in the world** using your clean home IP (zero cloud-IP bot blocks, zero port forwarding).
+
+1. Install **[Tailscale](https://tailscale.com/download)** (free personal account) on your Windows PC and on your iPhone/Android, signed into the same account.
+2. Double-click `start_windows.bat` (or run in PowerShell):
+   ```powershell
+   pip install -r requirements.txt
+   $env:API_TOKEN = "choose-your-secret-password"
+   uvicorn app:app --host 0.0.0.0 --port 8787
+   ```
+3. Copy your PC's Tailscale IP (e.g. `100.x.y.z`) into **Dotaro -> Settings -> Private Audio Server (Optional)**:
+   - **Server URL:** `http://100.x.y.z:8787`
+   - **API Token:** `choose-your-secret-password`
+4. Tap **Test Connection** -> **Save**.
+
+---
+
+## Option 2: Spare Android Phone 24/7 with Termux + Tailscale (\$0 Forever, Zero Card, PC Off)
+
+Plug any old Android phone into a charger on home Wi-Fi (~1W power):
+
+1. Install **Termux** (from F-Droid) and **Tailscale** on the spare Android phone.
+2. In Termux:
+   ```bash
+   pkg update && pkg upgrade -y
+   pkg install -y python ffmpeg nodejs git
+   pip install fastapi "uvicorn[standard]" "yt-dlp[default]"
+   git clone https://github.com/kiritoharada22-hue/dotaro.git
+   cd dotaro/dotaro_audio_server
+   API_TOKEN="choose-your-secret-password" CACHE_MAX_MB=64 python app.py
+   ```
+3. Paste `http://<spare-phone-tailscale-ip>:8787` + your `API_TOKEN` into Dotaro Settings.
+
+---
+
+## Option 3: Docker on Any Cloud VPS (Oracle Always-Free / Render / Hetzner)
 
 ```bash
-pip install -r requirements.txt
-set API_TOKEN=my-secret-token
-uvicorn app:app --host 0.0.0.0 --port 8787
+docker build -t dotaro-audio .
+docker run -d --restart unless-stopped -p 8787:8787 \
+  -e API_TOKEN="choose-your-secret-password" \
+  -e CACHE_MAX_MB=128 \
+  -e YT_COOKIES_B64="<optional-base64-cookies-txt>" \
+  dotaro-audio
 ```

@@ -11,10 +11,18 @@ int _embedSeq = 0;
 Widget? buildWebMediaEmbed({
   required String embedUrl,
   required double height,
+  String? youtubeVideoId,
+  List<String> fallbackYoutubeIds = const [],
+  bool forceMobileWebView = false,
+  VoidCallback? onTrackEnded,
+  ValueChanged<bool>? onSwitchedToMobileWeb,
 }) {
+  final effectiveUrl = (youtubeVideoId != null && youtubeVideoId.isNotEmpty)
+      ? 'https://www.youtube.com/embed/$youtubeVideoId?autoplay=1&playsinline=1&rel=0'
+      : embedUrl;
   return _WebInlineIframe(
-    key: ValueKey<String>(embedUrl),
-    embedUrl: embedUrl,
+    key: ValueKey<String>(effectiveUrl),
+    embedUrl: effectiveUrl,
     height: height,
   );
 }
@@ -51,6 +59,7 @@ class _WebInlineIframeState extends State<_WebInlineIframe> {
         ..style.backgroundColor = '#141418';
       final iframe = web.HTMLIFrameElement()
         ..src = url
+        ..referrerPolicy = 'strict-origin-when-cross-origin'
         ..style.position = 'absolute'
         ..style.top = '0'
         ..style.left = '0'

@@ -1592,7 +1592,7 @@ void main() {
       expect(shareSheet, contains('sharePositionOrigin'));
       expect(shareSheet, contains('_encodeGifIsolate'));
       final songResolver = File('lib/services/song_resolver_service.dart').readAsStringSync();
-      expect(songResolver, contains('getHttpLiveStreamUrl'));
+      expect(songResolver, contains('hls_url'));
     });
 
     test('QA Audit Full Hardening — Auto-Sleep no double-log/resurrection, 2-way Bill Sync, anti-farming Clay, Days 29-31, SideStore 60-slot protection, HIIT & full CRUD', () async {
@@ -2116,10 +2116,87 @@ void main() {
 
       final songRes = File('lib/services/song_resolver_service.dart').readAsStringSync();
       expect(songRes, contains('Uri.encodeComponent(uri.toString())'));
-      expect(songRes, contains('firstPlayableIdx'));
+      expect(songRes, contains('_searchYoutubeInnertube'));
 
       final mainDart = File('lib/main.dart').readAsStringSync();
       expect(mainDart, contains('await notif.syncReminders('));
+    });
+
+    test('Dotaro v3.1 Tier 1 + Tier 3 audio server config, backup safety, YouTube IDs & WebView hardening', () {
+      // 1. AudioServerConfig normalizes URLs & Bearer auth headers cleanly
+      const emptyCfg = AudioServerConfig();
+      expect(emptyCfg.isConfigured, isFalse);
+      expect(emptyCfg.authHeader, isNull);
+
+      const bareHost = AudioServerConfig(
+        url: '  dotaro-audio.example.com///  ',
+        token: ' secret-tok ',
+      );
+      expect(bareHost.isConfigured, isTrue);
+      expect(bareHost.normalizedBaseUrl, 'https://dotaro-audio.example.com');
+      expect(bareHost.authHeader, 'Bearer secret-tok');
+
+      const tailscaleHttp = AudioServerConfig(
+        url: 'http://100.64.0.12:8787/',
+        token: '',
+      );
+      expect(tailscaleHttp.normalizedBaseUrl, 'http://100.64.0.12:8787');
+      expect(tailscaleHttp.authHeader, isNull);
+
+      // 2. AppSettings persists audioServerUrl/Token locally, but STRIPS them from safe backups!
+      const s = AppSettings(
+        audioServerUrl: 'https://my-private-server.example.com',
+        audioServerToken: 'super-secret-token',
+      );
+      expect(s.hasAudioServerConfig, isTrue);
+      final safe = s.toSafeBackupJson();
+      expect(safe.containsKey('audioServerUrl'), isFalse);
+      expect(safe.containsKey('audioServerToken'), isFalse);
+
+      final roundTrip = AppSettings.fromJson(s.toJson());
+      expect(roundTrip.audioServerUrl, 'https://my-private-server.example.com');
+      expect(roundTrip.audioServerToken, 'super-secret-token');
+
+      // 3. YouTube video ID extraction across every real link format
+      expect(
+        SongResolverService.extractYoutubeVideoId('https://www.youtube.com/watch?v=kJQP7kiw5Fk&list=PL123'),
+        'kJQP7kiw5Fk',
+      );
+      expect(
+        SongResolverService.extractYoutubeVideoId('https://youtu.be/fHI8X4OXluQ?si=abc'),
+        'fHI8X4OXluQ',
+      );
+      expect(
+        SongResolverService.extractYoutubeVideoId('https://music.youtube.com/watch?v=4NRXx6U8ABQ'),
+        '4NRXx6U8ABQ',
+      );
+      expect(
+        SongResolverService.extractYoutubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'),
+        'dQw4w9WgXcQ',
+      );
+      expect(
+        SongResolverService.extractYoutubeVideoId('https://www.youtube.com/playlist?list=PL123456'),
+        isNull,
+      );
+
+      // 4. WebView Referer/origin Error 153 fix + JS channel + app-scheme guard + native authHeader
+      final embedStub = File('lib/widgets/media_embed_stub.dart').readAsStringSync();
+      expect(embedStub, contains("baseUrl: 'https://www.youtube.com'"));
+      expect(embedStub, contains('strict-origin-when-cross-origin'));
+      expect(embedStub, contains("'DotaroPlayer'"));
+      expect(embedStub, contains('https://m.youtube.com/watch?v='));
+      expect(embedStub, contains('NavigationDecision.prevent'));
+
+      final iosAudio = File('ios/Runner/DotaroAudioEngine.swift').readAsStringSync();
+      expect(iosAudio, contains('headers["Authorization"] = auth'));
+
+      final ktAudio = File('android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt').readAsStringSync();
+      expect(ktAudio, contains('headers["Authorization"] = authHeader'));
+
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('NSAllowsArbitraryLoads'));
+      final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('android:usesCleartextTraffic="true"'));
     });
   });
 }

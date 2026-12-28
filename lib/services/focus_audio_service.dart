@@ -22,9 +22,14 @@ class FocusRadioStation {
   final int accentHex;
 }
 
-/// Manages Dotaro's Built-In 24/7 Commercial-Free Focus Radio AND Discord-Bot
-/// YouTube/Spotify Track & Playlist Audio Queue with full Spotify-style Lock
-/// Screen artwork, scrubbing, and AirPods Prev/Play-Pause/Next controls!
+/// Manages Dotaro's Built-In 24/7 Commercial-Free Focus Radio AND 2-Tier
+/// YouTube/Spotify Track & Playlist Audio Queue:
+/// - **Tier 3 (Optional Private Audio Server):** Native iOS `AVPlayer` / Android
+///   `MediaPlayer` playback with full Spotify-style Lock Screen artwork, live
+///   scrubber, AirPods Prev/Play-Pause/Next, and screen-off streaming.
+/// - **Tier 1 (Zero-Setup Full-Length In-App Player):** Full-length YouTube &
+///   Spotify-matched tracks + full playlist queues right inside Dotaro with
+///   automatic track-end advance and zero 30s Spotify previews.
 class FocusAudioService extends ChangeNotifier {
   FocusAudioService._() {
     impl.registerRemoteHandlers(
@@ -91,6 +96,16 @@ class FocusAudioService extends ChangeNotifier {
 
   bool get isSupported => impl.isNativeStreamSupported;
 
+  AudioServerConfig _serverConfig = const AudioServerConfig();
+  AudioServerConfig get serverConfig => _serverConfig;
+
+  void configureAudioServer({
+    required String url,
+    required String token,
+  }) {
+    _serverConfig = AudioServerConfig(url: url, token: token);
+  }
+
   int _playGeneration = 0;
 
   String? _activeId;
@@ -107,6 +122,19 @@ class FocusAudioService extends ChangeNotifier {
 
   String? _activeArtworkUrl;
   String? get activeArtworkUrl => _activeArtworkUrl;
+
+  String? _activeYoutubeVideoId;
+  String? get activeYoutubeVideoId => _activeYoutubeVideoId;
+
+  List<String> _activeFallbackYoutubeIds = const [];
+  List<String> get activeFallbackYoutubeIds =>
+      List.unmodifiable(_activeFallbackYoutubeIds);
+
+  bool _usedPrivateServer = false;
+  bool get usedPrivateServer => _usedPrivateServer;
+
+  String? _statusMessage;
+  String? get statusMessage => _statusMessage;
 
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
@@ -158,6 +186,10 @@ class FocusAudioService extends ChangeNotifier {
     _queue = const [];
     _queueIndex = 0;
     _activeSourceLinkId = null;
+    _activeYoutubeVideoId = null;
+    _activeFallbackYoutubeIds = const [];
+    _usedPrivateServer = false;
+    _statusMessage = null;
     _shouldUseInlineWebView = false;
     await playDirectStream(
       id: station.id,
@@ -167,17 +199,26 @@ class FocusAudioService extends ChangeNotifier {
     );
   }
 
-  /// Resolves ANY YouTube, YT Music, Spotify, or direct audio link directly
-  /// into Dotaro's native audio engine (Discord-bot style) with full Lock
-  /// Screen artwork & controls, falling back cleanly to inline WebView inside
-  /// Dotaro if stream extraction is blocked (e.g. Web CORS).
+  /// Resolves ANY YouTube, YT Music, Spotify, SoundCloud, or direct audio link:
+  /// - Uses Tier 3 native Lock Screen audio when a Private Audio Server is set.
+  /// - Automatically runs Tier 1 full-length in-app YouTube/Spotify-matched
+  ///   queue playback when no server is configured (never a 30s Spotify preview!).
   Future<void> playSavedLink(FocusMediaLink link) async {
     final gen = ++_playGeneration;
+    await impl.stopStreamUrl();
+    if (gen != _playGeneration) return;
+
     _activeSourceLinkId = link.id;
     _activeId = link.id;
     _activeTitle = link.title;
     _activeArtist = link.platform.label;
     _activeArtworkUrl = null;
+    _activeYoutubeVideoId = null;
+    _activeFallbackYoutubeIds = const [];
+    _usedPrivateServer = false;
+    _statusMessage = _serverConfig.isConfigured
+        ? 'Waking private audio server...'
+        : 'Preparing full track...';
     _errorMessage = null;
     _shouldUseInlineWebView = false;
     _isResolvingLink = true;
@@ -188,16 +229,27 @@ class FocusAudioService extends ChangeNotifier {
     _durationSeconds = 0.0;
     notifyListeners();
 
-    final resolved = await SongResolverService.resolveLink(link);
+    final resolved = await SongResolverService.resolveLink(
+      link,
+      server: _serverConfig,
+      onStatus: (msg) {
+        if (gen != _playGeneration || _activeSourceLinkId != link.id) return;
+        _statusMessage = msg;
+        notifyListeners();
+      },
+    );
     if (gen != _playGeneration || _activeSourceLinkId != link.id) return;
 
     _isResolvingLink = false;
-    if (resolved.useInlineWebView || resolved.tracks.isEmpty) {
+    if (resolved.tracks.isEmpty) {
       _activeId = null;
+      _activeYoutubeVideoId = null;
+      _activeFallbackYoutubeIds = const [];
       _isBuffering = false;
       _isPlaying = false;
       _queue = const [];
       _queueIndex = 0;
+      _statusMessage = resolved.note;
       _shouldUseInlineWebView = true;
       notifyListeners();
       return;
@@ -225,36 +277,102 @@ class FocusAudioService extends ChangeNotifier {
     _errorMessage = null;
     _isBuffering = true;
     _isPlaying = false;
+    _statusMessage = _serverConfig.isConfigured
+        ? 'Loading track via server...'
+        : 'Matching full track...';
     notifyListeners();
 
-    if (track.streamUrl == null || track.streamUrl!.isEmpty) {
-      track = await SongResolverService.resolveTrackStream(track);
+    final needsResolve = !track.hasDirectStream &&
+        (track.youtubeVideoId == null ||
+            track.youtubeVideoId!.isEmpty ||
+            _serverConfig.isConfigured);
+    if (needsResolve) {
+      track = await SongResolverService.resolveTrackStream(
+        track,
+        server: _serverConfig,
+        onStatus: (msg) {
+          if (gen != _playGeneration || _queueIndex != index) return;
+          _statusMessage = msg;
+          notifyListeners();
+        },
+      );
       if (gen != _playGeneration || _queueIndex != index) return;
       _queue[index] = track;
     }
 
-    if (track.streamUrl == null || track.streamUrl!.isEmpty) {
-      if (_queue.length > 1 && index + 1 < _queue.length) {
-        await _playQueueIndex(index + 1, expectedGen: gen);
-        return;
-      }
-      _activeId = null;
+    // Update metadata in case resolution enriched title / artist / artwork
+    _activeTitle = track.title;
+    _activeArtist = track.artist;
+    _activeArtworkUrl = track.artworkUrl;
+    _durationSeconds = track.durationSeconds;
+    _activeYoutubeVideoId = track.youtubeVideoId;
+    _activeFallbackYoutubeIds = track.fallbackYoutubeIds;
+    _usedPrivateServer = track.usedPrivateServer;
+
+    // Tier 3 (or Direct Stream / Local File): play natively with Lock Screen controls!
+    if (track.hasDirectStream) {
+      _shouldUseInlineWebView = false;
+      _statusMessage = track.usedPrivateServer
+          ? 'Lock Screen Audio · Server'
+          : 'Lock Screen ready';
+      await playDirectStream(
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        artworkUrl: track.artworkUrl,
+        durationSeconds: track.durationSeconds,
+        url: track.streamUrl!,
+        authHeader: track.authHeader,
+        preserveQueue: true,
+        expectedGen: gen,
+      );
+      return;
+    }
+
+    // Tier 1: Play full-length matched YouTube video right inside Dotaro's
+    // Referer-fixed in-app player (with Up Next queue + auto-advance)!
+    if (track.youtubeVideoId != null && track.youtubeVideoId!.isNotEmpty) {
+      await impl.stopStreamUrl();
+      if (gen != _playGeneration || _queueIndex != index) return;
       _isBuffering = false;
+      _isPlaying = false;
       _shouldUseInlineWebView = true;
+      _statusMessage = track.platform == FocusMediaPlatform.spotify
+          ? 'Full Track · Matched In-App'
+          : 'Full Track · In-App Player';
       notifyListeners();
       return;
     }
 
-    await playDirectStream(
-      id: track.id,
-      title: track.title,
-      artist: track.artist,
-      artworkUrl: track.artworkUrl,
-      durationSeconds: track.durationSeconds,
-      url: track.streamUrl!,
-      preserveQueue: true,
-      expectedGen: gen,
-    );
+    // If this track couldn't match anything and there are more tracks, advance cleanly
+    if (_queue.length > 1 && index + 1 < _queue.length) {
+      await _playQueueIndex(index + 1, expectedGen: gen);
+      return;
+    }
+    _activeId = null;
+    _isBuffering = false;
+    _shouldUseInlineWebView = true;
+    _statusMessage = 'Playing inside Dotaro';
+    notifyListeners();
+  }
+
+  /// Called by Tier 1's in-app YouTube player when the current song finishes!
+  Future<void> handleInlineTrackEnded() async {
+    if (_queue.length > 1 && _queueIndex + 1 < _queue.length) {
+      await _playQueueIndex(_queueIndex + 1);
+    }
+  }
+
+  /// Switches the currently loaded Tier 3 track to Tier 1 in-app playback
+  /// WITHOUT losing the resolved YouTube ID or Spotify playlist queue.
+  Future<void> switchActiveTrackToInline() async {
+    await impl.stopStreamUrl();
+    _isPlaying = false;
+    _isBuffering = false;
+    _usedPrivateServer = false;
+    _shouldUseInlineWebView = true;
+    _statusMessage = 'Full Track · In-App Player';
+    notifyListeners();
   }
 
   Future<void> playQueueTrackAt(int index) async {
@@ -269,10 +387,10 @@ class FocusAudioService extends ChangeNotifier {
 
   Future<void> skipPrevious() async {
     if (_queue.length <= 1) {
-      await seekTo(0);
+      if (!_shouldUseInlineWebView) await seekTo(0);
       return;
     }
-    if (_positionSeconds > 4.0) {
+    if (!_shouldUseInlineWebView && _positionSeconds > 4.0) {
       await seekTo(0);
       return;
     }
@@ -310,6 +428,7 @@ class FocusAudioService extends ChangeNotifier {
     String? artworkUrl,
     double durationSeconds = 0.0,
     required String url,
+    String? authHeader,
     bool preserveQueue = false,
     int? expectedGen,
   }) async {
@@ -337,6 +456,7 @@ class FocusAudioService extends ChangeNotifier {
       artworkUrl: artworkUrl,
       durationSeconds: durationSeconds,
       hasQueue: _queue.length > 1,
+      authHeader: authHeader,
       volume: _volume,
       onStateChanged: (state) {
         if (gen != _playGeneration || _activeId != id) return;
@@ -350,14 +470,16 @@ class FocusAudioService extends ChangeNotifier {
           _isBuffering = false;
           _isPlaying = false;
         } else if (state == 'stopped') {
-          // Native Lock Screen / Notification Stop released the player cleanly;
-          // reset session state so tapping Play starts fresh instead of calling resume on null!
           _playGeneration++;
           _activeId = null;
           _activeSourceLinkId = null;
           _activeTitle = '';
           _activeArtist = 'Dotaro Focus Studio';
           _activeArtworkUrl = null;
+          _activeYoutubeVideoId = null;
+          _activeFallbackYoutubeIds = const [];
+          _usedPrivateServer = false;
+          _statusMessage = null;
           _isBuffering = false;
           _isPlaying = false;
           _positionSeconds = 0.0;
@@ -376,8 +498,8 @@ class FocusAudioService extends ChangeNotifier {
         } else if (state == 'error') {
           _isBuffering = false;
           _isPlaying = false;
-          // If a cached YouTube/Spotify stream URL expired (e.g. after hours paused),
-          // retry extracting a fresh stream URL once before dropping to inline WebView.
+          // Retry once via server if cached URL expired, else seamlessly drop
+          // to Tier 1 full-length in-app YouTube player (never a 30s preview!).
           if (_queue.isNotEmpty &&
               _queueIndex >= 0 &&
               _queueIndex < _queue.length &&
@@ -386,14 +508,21 @@ class FocusAudioService extends ChangeNotifier {
               (_queue[_queueIndex].platform == FocusMediaPlatform.youtube ||
                   _queue[_queueIndex].platform == FocusMediaPlatform.spotify)) {
             _retriedTrackIds.add(id);
-            _queue[_queueIndex] = _queue[_queueIndex].copyWith(streamUrl: '');
-            _playQueueIndex(_queueIndex);
+            _queue[_queueIndex] = _queue[_queueIndex].copyWith(
+              clearStreamUrl: true,
+              clearAuthHeader: true,
+              usedPrivateServer: false,
+            );
+            _usedPrivateServer = false;
+            _shouldUseInlineWebView = true;
+            _statusMessage = 'Switched to In-App Full Player';
+            notifyListeners();
             return;
           }
           if (_activeSourceLinkId != null) {
-            // Auto-fallback to inline WebView inside Dotaro!
-            _activeId = null;
+            _usedPrivateServer = false;
             _shouldUseInlineWebView = true;
+            _statusMessage = 'Playing inside Dotaro';
           } else {
             _errorMessage =
                 'Stream unreachable right now — check internet or try another channel.';
@@ -407,7 +536,7 @@ class FocusAudioService extends ChangeNotifier {
       _isBuffering = false;
       _isPlaying = false;
       if (_activeSourceLinkId != null) {
-        _activeId = null;
+        _usedPrivateServer = false;
         _shouldUseInlineWebView = true;
       } else {
         _errorMessage ??= 'Could not start stream right now.';
@@ -429,6 +558,10 @@ class FocusAudioService extends ChangeNotifier {
     _activeTitle = '';
     _activeArtist = 'Dotaro Focus Studio';
     _activeArtworkUrl = null;
+    _activeYoutubeVideoId = null;
+    _activeFallbackYoutubeIds = const [];
+    _usedPrivateServer = false;
+    _statusMessage = null;
     _isPlaying = false;
     _isBuffering = false;
     _isResolvingLink = false;

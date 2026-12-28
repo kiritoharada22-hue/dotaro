@@ -14,13 +14,16 @@ import 'clay_glass.dart';
 import 'media_embed_stub.dart'
     if (dart.library.js_interop) 'media_embed_web.dart' as embed_impl;
 
-/// Flagship In-App Song & Playlist Player inside Dotaro:
-/// - Plays YouTube, YT Music, Spotify, & direct audio links DIRECTLY inside
-///   Dotaro via our Discord-bot native audio extractor (`AVPlayer`/`MediaPlayer`)
-///   with full Spotify-style Lock Screen cover artwork, live scrubber bar, and
-///   AirPods Prev / Play-Pause / Next controls!
-/// - Seamlessly falls back to (or toggles to) an inline embedded WebView right
-///   inside Dotaro — NEVER forces you out to YouTube or Spotify!
+/// Flagship 2-Tier In-App Song & Playlist Player inside Dotaro:
+/// - **Tier 3 (When Private Audio Server is set in Settings):** Native iOS
+///   `AVPlayer` / Android `MediaPlayer` with full Spotify-style Lock Screen
+///   cover artwork, live scrubber bar, AirPods Prev/Play-Pause/Next, ad-free &
+///   screen-off playback.
+/// - **Tier 1 (Zero-Setup Default):** Plays full-length YouTube videos &
+///   duration-matched Spotify tracks right inside Dotaro's Referer-fixed in-app
+///   player with full Up Next queue, Prev/Next buttons, auto-advance on track
+///   end, and automatic in-app `m.youtube.com` fallback if a label blocks embeds
+///   — NEVER traps you in a 30s Spotify preview or forces you to open YouTube!
 class ActiveMediaLinkPlayer extends StatefulWidget {
   const ActiveMediaLinkPlayer({
     super.key,
@@ -39,11 +42,13 @@ class ActiveMediaLinkPlayer extends StatefulWidget {
 
 class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
   bool _forceInlineView = false;
+  bool _forceMobileWebMode = false;
+  String? _lastActiveYtId;
 
   @override
   void initState() {
     super.initState();
-    _kickOffNativeIfNeeded();
+    _kickOffResolveIfNeeded();
   }
 
   @override
@@ -51,12 +56,12 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.link.id != widget.link.id) {
       _forceInlineView = false;
-      _kickOffNativeIfNeeded();
+      _forceMobileWebMode = false;
+      _kickOffResolveIfNeeded();
     }
   }
 
-  void _kickOffNativeIfNeeded() {
-    if (kIsWeb) return;
+  void _kickOffResolveIfNeeded() {
     if (widget.audioService.activeSourceLinkId != widget.link.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -88,8 +93,6 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
     final audio = widget.audioService;
     final parsed = MediaLinkParser.parse(link.url, customTitle: link.title);
     final accent = _platformColor(p);
-    final embedHeight =
-        link.platform == FocusMediaPlatform.spotify ? 156.0 : 204.0;
 
     return ListenableBuilder(
       listenable: audio,
@@ -99,27 +102,76 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
         final isPlaying = isThisLink && audio.isPlaying;
         final isBuffering = isThisLink &&
             (audio.isBuffering || audio.isResolvingLink);
+        final activeYtId = isThisLink ? audio.activeYoutubeVideoId : null;
+        if (activeYtId != _lastActiveYtId) {
+          _lastActiveYtId = activeYtId;
+          if (_forceMobileWebMode) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _forceMobileWebMode) {
+                setState(() => _forceMobileWebMode = false);
+              }
+            });
+          }
+        }
+        final fallbackYtIds =
+            isThisLink ? audio.activeFallbackYoutubeIds : const <String>[];
         final useInline = _forceInlineView ||
             (isThisLink && audio.shouldUseInlineWebView) ||
-            (kIsWeb && !parsed.isDirectAudio);
+            (kIsWeb && !parsed.isDirectAudio && !audio.usedPrivateServer);
         final dur = isThisLink ? audio.durationSeconds : 0.0;
-        final displayTitle =
-            (isThisLink && audio.activeTitle.isNotEmpty)
-                ? audio.activeTitle
-                : link.title;
-        final displayArtist =
-            (isThisLink && audio.activeArtist.isNotEmpty)
-                ? audio.activeArtist
-                : link.platform.label;
+        final displayTitle = (isThisLink && audio.activeTitle.isNotEmpty)
+            ? audio.activeTitle
+            : link.title;
+        final displayArtist = (isThisLink && audio.activeArtist.isNotEmpty)
+            ? audio.activeArtist
+            : link.platform.label;
         final artUrl = isThisLink ? audio.activeArtworkUrl : null;
         final queue = isThisLink ? audio.queue : const [];
+        final hasMatchedYoutube = activeYtId != null && activeYtId.isNotEmpty;
 
-        final inlineWidget = (useInline && parsed.embedUrl != null)
-            ? embed_impl.buildWebMediaEmbed(
-                embedUrl: parsed.embedUrl!,
-                height: embedHeight,
-              )
-            : null;
+        // Give m.youtube.com fallback extra height so video controls & play bar fit cleanly
+        final embedHeight = _forceMobileWebMode
+            ? 250.0
+            : (hasMatchedYoutube
+                ? 206.0
+                : (link.platform == FocusMediaPlatform.spotify
+                    ? 156.0
+                    : 206.0));
+
+        final effectiveEmbedUrl = hasMatchedYoutube
+            ? 'https://www.youtube.com/embed/$activeYtId?autoplay=1&playsinline=1&rel=0'
+            : (parsed.embedUrl ?? '');
+
+        final inlineWidget =
+            (useInline && !isBuffering && effectiveEmbedUrl.isNotEmpty)
+                ? embed_impl.buildWebMediaEmbed(
+                    embedUrl: effectiveEmbedUrl,
+                    height: embedHeight,
+                    youtubeVideoId: activeYtId,
+                    fallbackYoutubeIds: fallbackYtIds,
+                    forceMobileWebView: _forceMobileWebMode,
+                    onTrackEnded: () => audio.handleInlineTrackEnded(),
+                    onSwitchedToMobileWeb: (switched) {
+                      if (switched && mounted && !_forceMobileWebMode) {
+                        setState(() => _forceMobileWebMode = true);
+                      }
+                    },
+                  )
+                : null;
+
+        final statusLine = isBuffering
+            ? (audio.statusMessage ??
+                (audio.isResolvingLink
+                    ? 'Matching full audio...'
+                    : 'Buffering...'))
+            : (useInline
+                ? (audio.statusMessage ??
+                    (hasMatchedYoutube
+                        ? '$displayArtist · Full Track In-App'
+                        : '$displayArtist · Playing in Dotaro'))
+                : (audio.usedPrivateServer
+                    ? '$displayArtist · Lock Screen · Server'
+                    : '$displayArtist · Lock Screen ready'));
 
         return Container(
           padding: const EdgeInsets.all(14),
@@ -131,7 +183,7 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Album Artwork + Track Title + Artist + Close
+              // Album Artwork + Track Title + Status Badge + Controls
               Row(
                 children: [
                   ClipRRect(
@@ -172,13 +224,7 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          isBuffering
-                              ? (audio.isResolvingLink
-                                  ? 'Loading audio stream...'
-                                  : 'Buffering...')
-                              : (useInline
-                                  ? '$displayArtist · Playing in Dotaro'
-                                  : '$displayArtist · Lock Screen ready'),
+                          statusLine,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context)
@@ -189,11 +235,33 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                       ],
                     ),
                   ),
-                  if (!kIsWeb && parsed.embedUrl != null && !parsed.isDirectAudio)
+                  if (!kIsWeb && useInline && hasMatchedYoutube)
+                    IconButton(
+                      tooltip: _forceMobileWebMode
+                          ? 'Switch to Clean Player'
+                          : 'Switch to Full Web Player',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        SoundHaptics.tap();
+                        setState(
+                          () => _forceMobileWebMode = !_forceMobileWebMode,
+                        );
+                      },
+                      icon: Icon(
+                        _forceMobileWebMode
+                            ? LucideIcons.tv
+                            : LucideIcons.globe,
+                        size: 16,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  if (!kIsWeb &&
+                      audio.serverConfig.isConfigured &&
+                      !parsed.isDirectAudio)
                     IconButton(
                       tooltip: useInline
-                          ? 'Switch to Lock Screen Audio'
-                          : 'Open inline player view',
+                          ? 'Switch to Lock Screen Audio (Server)'
+                          : 'Switch to In-App Player',
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
                         SoundHaptics.tap();
@@ -201,7 +269,7 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                         if (!_forceInlineView) {
                           audio.playSavedLink(link);
                         } else {
-                          audio.stop();
+                          audio.switchActiveTrackToInline();
                         }
                       },
                       icon: Icon(
@@ -237,14 +305,50 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                     ),
                     child: inlineWidget,
                   ),
+                if (queue.length > 1) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      ClayButton(
+                        label: 'Prev',
+                        icon: LucideIcons.skipBack,
+                        color: p.claySurface,
+                        textColor: p.textPrimary,
+                        compact: true,
+                        onPressed: () {
+                          SoundHaptics.tap();
+                          setState(() => _forceMobileWebMode = false);
+                          audio.skipPrevious();
+                        },
+                      ),
+                      const SizedBox(width: 10),
+                      ClayButton(
+                        label: 'Next Track',
+                        icon: LucideIcons.skipForward,
+                        color: accent,
+                        compact: true,
+                        onPressed: () {
+                          SoundHaptics.tap();
+                          setState(() => _forceMobileWebMode = false);
+                          audio.skipNext();
+                        },
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Text(
-                  'Playing directly inside Dotaro · Ambient mixes softly underneath.',
+                  hasMatchedYoutube
+                      ? (link.platform == FocusMediaPlatform.spotify
+                          ? 'Full-length matched track inside Dotaro · Ambient mixes softly underneath.'
+                          : 'Playing full track inside Dotaro · Tap globe icon if a label restricts embeds.')
+                      : 'Playing directly inside Dotaro · Ambient mixes softly underneath.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-              ] else if (useInline && parsed.embedUrl == null) ...[
+              ] else if (useInline && !isBuffering && effectiveEmbedUrl.isEmpty) ...[
                 Text(
-                  'Could not extract direct audio from this short link — paste the full YouTube or Spotify URL to play in-app.',
+                  'Could not resolve this short link — paste the full YouTube or Spotify URL to play in-app.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: p.warning,
                       ),
@@ -257,13 +361,16 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                   compact: true,
                   onPressed: () {
                     SoundHaptics.tap();
-                    setState(() => _forceInlineView = false);
+                    setState(() {
+                      _forceInlineView = false;
+                      _forceMobileWebMode = false;
+                    });
                     audio.playSavedLink(link);
                   },
                 ),
               ] else ...[
                 // Live Scrubber Bar (scoped to positionNotifier -> 0 full-tree rebuilds!)
-                if (dur > 1.0) ...[
+                if (dur > 1.0 && !useInline) ...[
                   ValueListenableBuilder<double>(
                     valueListenable: audio.positionNotifier,
                     builder: (context, rawPos, _) {
@@ -312,7 +419,7 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                   const SizedBox(height: 6),
                 ],
 
-                // Spotify-Style Transport Row (Prev · Play/Pause · Next · Stop)
+                // Spotify-Style Transport Row (Prev · Play/Pause · Next)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -363,72 +470,73 @@ class _ActiveMediaLinkPlayerState extends State<ActiveMediaLinkPlayer> {
                       ),
                   ],
                 ),
+              ],
 
-                // Compact Playlist Queue Preview (rolling 5-track window centered on active track!)
-                if (queue.length > 1) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    'Up Next (${audio.queueIndex + 1}/${queue.length})',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: p.textMuted,
-                          fontWeight: FontWeight.w800,
-                        ),
-                  ),
-                  const SizedBox(height: 6),
-                  ...() {
-                    final maxStart = math.max(0, queue.length - 5);
-                    final startIdx = (audio.queueIndex - 1).clamp(0, maxStart);
-                    final endIdx = math.min(queue.length, startIdx + 5);
-                    return [
-                      for (var idx = startIdx; idx < endIdx; idx++)
-                        InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () {
-                            SoundHaptics.tap();
-                            audio.playQueueTrackAt(idx);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 5,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  idx == audio.queueIndex
-                                      ? LucideIcons.volume2
-                                      : LucideIcons.music,
-                                  size: 13,
-                                  color: idx == audio.queueIndex
-                                      ? accent
-                                      : p.textMuted,
+              // Full Up Next Playlist Queue (shown in BOTH Tier 1 & Tier 3!)
+              if (queue.length > 1) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Up Next (${audio.queueIndex + 1}/${queue.length})',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: p.textMuted,
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                ...() {
+                  final maxStart = math.max(0, queue.length - 5);
+                  final startIdx = (audio.queueIndex - 1).clamp(0, maxStart);
+                  final endIdx = math.min(queue.length, startIdx + 5);
+                  return [
+                    for (var idx = startIdx; idx < endIdx; idx++)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          SoundHaptics.tap();
+                          setState(() => _forceMobileWebMode = false);
+                          audio.playQueueTrackAt(idx);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 5,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                idx == audio.queueIndex
+                                    ? LucideIcons.volume2
+                                    : LucideIcons.music,
+                                size: 13,
+                                color: idx == audio.queueIndex
+                                    ? accent
+                                    : p.textMuted,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${queue[idx].title} · ${queue[idx].artist}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color: idx == audio.queueIndex
+                                            ? p.textPrimary
+                                            : p.textSecondary,
+                                        fontWeight: idx == audio.queueIndex
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    '${queue[idx].title} · ${queue[idx].artist}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: idx == audio.queueIndex
-                                              ? p.textPrimary
-                                              : p.textSecondary,
-                                          fontWeight: idx == audio.queueIndex
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
-                    ];
-                  }(),
-                ],
+                      ),
+                  ];
+                }(),
               ],
             ],
           ),

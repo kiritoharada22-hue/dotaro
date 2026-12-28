@@ -1167,58 +1167,72 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                   const SizedBox(height: 12),
                                   Row(
                                     children: [
-                                      Text(
-                                        'Duration',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall,
+                                      Expanded(
+                                        child: Text(
+                                          'Duration',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall,
+                                        ),
                                       ),
-                                      const Spacer(),
-                                      InkWell(
-                                        borderRadius: BorderRadius.circular(10),
-                                        onTap: () => _pickTime(isEnd: true),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                'Ends ${(_endTime ?? _primaryTime).format(context)}',
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .labelSmall
-                                                    ?.copyWith(color: accent),
-                                              ),
-                                              if (_endIsNextDay) ...[
-                                                const SizedBox(width: 5),
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 5,
-                                                    vertical: 1,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: p.accentSoft,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            6),
-                                                  ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          onTap: () => _pickTime(isEnd: true),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                              vertical: 2,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Flexible(
                                                   child: Text(
-                                                    '+1d',
+                                                    'Ends ${(_endTime ?? _primaryTime).format(context)}',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
                                                     style: Theme.of(context)
                                                         .textTheme
                                                         .labelSmall
                                                         ?.copyWith(
-                                                          fontSize: 9.5,
-                                                          color: p.accent,
+                                                          color: accent,
                                                         ),
                                                   ),
                                                 ),
+                                                if (_endIsNextDay) ...[
+                                                  const SizedBox(width: 4),
+                                                  Container(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 5,
+                                                      vertical: 1,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: p.accentSoft,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              6),
+                                                    ),
+                                                    child: Text(
+                                                      '+1d',
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .labelSmall
+                                                          ?.copyWith(
+                                                            fontSize: 9.5,
+                                                            color: p.accent,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
-                                            ],
+                                            ),
                                           ),
                                         ),
                                       ),
