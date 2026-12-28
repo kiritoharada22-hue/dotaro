@@ -769,28 +769,27 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
             // Map Style Picker (for Motion & Map Card)
             if (_tab != 2) ...[
               const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
                 children: [
                   for (final opt in const [
                     (0, 'Terrain'),
                     (1, 'Clean'),
                     (2, 'Satellite'),
                   ])
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: ClayChip(
-                        label: opt.$2,
-                        selected: _mapStyle == opt.$1,
-                        color: stravaFlame,
-                        onTap: () {
-                          SoundHaptics.tap();
-                          setState(() {
-                            _mapStyle = opt.$1;
-                            _mapStyleChangedAt = DateTime.now();
-                          });
-                        },
-                      ),
+                    ClayChip(
+                      label: opt.$2,
+                      selected: _mapStyle == opt.$1,
+                      color: stravaFlame,
+                      onTap: () {
+                        SoundHaptics.tap();
+                        setState(() {
+                          _mapStyle = opt.$1;
+                          _mapStyleChangedAt = DateTime.now();
+                        });
+                      },
                     ),
                 ],
               ),

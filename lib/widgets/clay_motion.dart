@@ -233,9 +233,10 @@ class _ClayMorphSegmentBarState extends State<ClayMorphSegmentBar>
                   final pos = _currentPos;
                   // Elongate smoothly mid-glide (sin curve), settle cleanly at 1.0
                   final stretch = math.sin(raw * math.pi) * 0.14;
-                  final pillW = segW * (1.0 + stretch);
+                  final pillW = math.min(c.maxWidth, segW * (1.0 + stretch));
+                  final maxLeft = math.max(0.0, c.maxWidth - pillW);
                   final left = (pos * segW - (pillW - segW) * 0.5)
-                      .clamp(0.0, c.maxWidth - pillW);
+                      .clamp(0.0, maxLeft);
 
                   return Positioned(
                     left: left,

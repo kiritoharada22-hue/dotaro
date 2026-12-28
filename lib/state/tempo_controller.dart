@@ -1173,8 +1173,11 @@ class TempoController extends ChangeNotifier {
     return originals;
   }
 
-  /// Applies a 1-tap Day Blueprint cleanly onto [targetDay].
-  Future<int> applyDayBlueprint(DayBlueprint blueprint, {DateTime? day}) async {
+  /// Applies a 1-tap Day Blueprint cleanly onto [day] and returns created IDs for Undo.
+  Future<List<String>> applyDayBlueprintWithIds(
+    DayBlueprint blueprint, {
+    DateTime? day,
+  }) async {
     final d = RepeatEngine.dateOnly(day ?? DateTime.now());
     final now = DateTime.now();
     final batch = <TempoItemModel>[];
@@ -1199,8 +1202,12 @@ class TempoController extends ChangeNotifier {
       await db.upsertItemsBatch(batch);
       notifyListeners();
     }
-    return batch.length;
+    return batch.map((e) => e.id).toList();
   }
+
+  /// Applies a 1-tap Day Blueprint cleanly onto [targetDay].
+  Future<int> applyDayBlueprint(DayBlueprint blueprint, {DateTime? day}) async =>
+      (await applyDayBlueprintWithIds(blueprint, day: day)).length;
 
   /// 1-tap Running Late spillover: shifts remaining unstarted one-off schedules
   /// today forward by [delta] and returns the pre-shift items for 1-tap Undo!

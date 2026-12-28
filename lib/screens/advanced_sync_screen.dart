@@ -413,8 +413,14 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
                           children: [
                             Icon(LucideIcons.cloud, color: p.routine, size: 19),
                             const SizedBox(width: 9),
-                            Text('Supabase Cloud Sync',
-                                style: Theme.of(context).textTheme.titleLarge),
+                            Expanded(
+                              child: Text(
+                                'Supabase Cloud Sync',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -501,8 +507,14 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
                             Icon(LucideIcons.calendarSync,
                                 color: p.schedule, size: 19),
                             const SizedBox(width: 9),
-                            Text('Google Calendar',
-                                style: Theme.of(context).textTheme.titleLarge),
+                            Expanded(
+                              child: Text(
+                                'Google Calendar',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -569,8 +581,14 @@ class _AdvancedSyncScreenState extends State<AdvancedSyncScreen> {
                             Icon(LucideIcons.flaskConical,
                                 color: p.accent, size: 19),
                             const SizedBox(width: 9),
-                            Text('Experimental Tools',
-                                style: Theme.of(context).textTheme.titleLarge),
+                            Expanded(
+                              child: Text(
+                                'Experimental Tools',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),

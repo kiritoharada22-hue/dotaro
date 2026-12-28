@@ -80,14 +80,46 @@ class _CalendarWithBlueprintsTab extends StatelessWidget {
                 elevation: 0.45,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 onTap: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    useRootNavigator: false,
+                    builder: (ctx) => AlertDialog(
+                      title: Text('Load "${bp.name}" blueprint?'),
+                      content: Text(
+                        'Adds ${bp.blocks.length} schedule blocks onto Today.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          child: const Text('Load'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
                   SoundHaptics.tap();
-                  final added = await controller.applyDayBlueprint(bp);
+                  final ids = await controller.applyDayBlueprintWithIds(bp);
                   if (context.mounted) {
+                    ScaffoldMessenger.of(context).clearSnackBars();
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          'Loaded "${bp.name}" ($added blocks added to Today)',
+                          'Loaded "${bp.name}" (${ids.length} blocks added to Today)',
                         ),
+                        action: ids.isEmpty
+                            ? null
+                            : SnackBarAction(
+                                label: 'Undo',
+                                onPressed: () async {
+                                  for (final id in ids) {
+                                    await controller.deleteItem(id);
+                                  }
+                                },
+                              ),
                       ),
                     );
                   }
@@ -180,7 +212,6 @@ class _EisenhowerMatrixTab extends StatelessWidget {
             final q = quads[idx];
             final list = activeItems
                 .where((i) => _quadrantFor(i) == q.key)
-                .take(5)
                 .toList();
             return ClayCard(
               borderRadius: 24,
@@ -314,9 +345,22 @@ class _EisenhowerMatrixTab extends StatelessWidget {
                 ActionChip(
                   avatar: Icon(LucideIcons.check, size: 14, color: p.routine),
                   label: const Text('Mark Done'),
-                  onPressed: () {
-                    controller.markItemDone(item);
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
                     Navigator.of(context).pop();
+                    final undo = await controller.toggleItemDoneWithUndo(item);
+                    messenger.clearSnackBars();
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text('Updated "${item.title}"'),
+                        action: SnackBarAction(
+                          label: 'Undo',
+                          onPressed: () {
+                            undo();
+                          },
+                        ),
+                      ),
+                    );
                   },
                 ),
               ],
@@ -441,11 +485,14 @@ class _GoalsAndWheelTab extends StatelessWidget {
 
         // D-Day Countdowns
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'D-Day Countdowns',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                'D-Day Countdowns',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             TextButton.icon(
               onPressed: () => _showAddCountdownDialog(context),
@@ -502,15 +549,19 @@ class _GoalsAndWheelTab extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            days >= 0 ? '$days days' : '${days.abs()}d ago',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
-                                ?.copyWith(color: col),
+                          Expanded(
+                            child: Text(
+                              days >= 0 ? '$days days' : '${days.abs()}d ago',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge
+                                  ?.copyWith(color: col),
+                            ),
                           ),
+                          const SizedBox(width: 4),
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -523,7 +574,15 @@ class _GoalsAndWheelTab extends StatelessWidget {
                               ),
                               const SizedBox(width: 6),
                               GestureDetector(
-                                onTap: () => los.deleteCountdown(cd.id),
+                                onTap: () async {
+                                  if (await confirmDotaroDelete(
+                                    context,
+                                    title: 'Delete "${cd.title}"?',
+                                    message: 'Remove this D-Day countdown?',
+                                  )) {
+                                    await los.deleteCountdown(cd.id);
+                                  }
+                                },
                                 child: Icon(
                                   LucideIcons.x,
                                   size: 14,
@@ -560,11 +619,14 @@ class _GoalsAndWheelTab extends StatelessWidget {
 
         // Goals & Milestones
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Goals & Milestones',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                'Goals & Milestones',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             TextButton.icon(
               onPressed: () => _showAddGoalDialog(context),
@@ -604,25 +666,32 @@ class _GoalsAndWheelTab extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Color(g.pillar.accentHex).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          g.pillar.label,
-                          style:
-                              Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: Color(g.pillar.accentHex),
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Color(g.pillar.accentHex)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            g.pillar.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: Color(g.pillar.accentHex),
+                                  fontWeight: FontWeight.w800,
+                                ),
+                          ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       Text(
                         '${(g.progress * 100).round()}%',
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -632,7 +701,16 @@ class _GoalsAndWheelTab extends StatelessWidget {
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Delete goal',
-                        onPressed: () => los.deleteGoal(g.id),
+                        onPressed: () async {
+                          if (await confirmDotaroDelete(
+                            context,
+                            title: 'Delete "${g.title}"?',
+                            message:
+                                'Remove this goal and all of its milestones?',
+                          )) {
+                            await los.deleteGoal(g.id);
+                          }
+                        },
                         icon: Icon(
                           LucideIcons.trash2,
                           size: 14,
@@ -1009,11 +1087,18 @@ class _LibraryWithCustomTagsTabState extends State<_LibraryWithCustomTagsTab> {
                             _selectedCustomTag = isSelected ? null : t.name;
                           });
                         },
-                        onDeleted: () {
-                          if (_selectedCustomTag == t.name) {
+                        onDeleted: () async {
+                          if (!await confirmDotaroDelete(
+                            context,
+                            title: 'Delete "#${t.name}" tag?',
+                            message: 'Remove this custom tag from your Library?',
+                          )) {
+                            return;
+                          }
+                          if (mounted && _selectedCustomTag == t.name) {
                             setState(() => _selectedCustomTag = null);
                           }
-                          los.deleteCustomTag(t.id);
+                          await los.deleteCustomTag(t.id);
                         },
                       );
                     },

@@ -178,7 +178,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                       if (f != null) {
                         final bytes = await f.readAsBytes();
-                        setDlg(() => pasteCtrl.text = utf8.decode(bytes));
+                        if (ctx.mounted) {
+                          setDlg(() => pasteCtrl.text = utf8.decode(bytes));
+                        }
                       }
                     } catch (_) {}
                   },
@@ -343,7 +345,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                       if (f != null) {
                         final bytes = await f.readAsBytes();
-                        setDlg(() => pasteCtrl.text = utf8.decode(bytes));
+                        if (ctx.mounted) {
+                          setDlg(() => pasteCtrl.text = utf8.decode(bytes));
+                        }
                       }
                     } catch (_) {}
                   },
@@ -562,6 +566,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// Requires verifying the current 4-digit PIN before disabling Journal or Money lock
+  /// so nobody can bypass Ceramic PIN Lock by flipping a Settings switch off.
+  Future<bool> _verifyCurrentPinToUnlockSetting(String spaceName) async {
+    final expected = widget.controller.lifeOs.prefs.pinCode;
+    if (expected == null || expected.length != 4) return true;
+    final pinCtrl = TextEditingController();
+    String? err;
+    final verified = await showDialog<bool>(
+      context: context,
+      useRootNavigator: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Unlock $spaceName'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Enter your 4-digit Ceramic PIN to disable $spaceName lock.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pinCtrl,
+                autofocus: true,
+                maxLength: 4,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Current 4-digit PIN'),
+              ),
+              if (err != null)
+                Text(
+                  err!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (pinCtrl.text.trim() != expected) {
+                  setS(() => err = 'Incorrect PIN.');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 400), pinCtrl.dispose);
+    });
+    return verified == true;
+  }
+
   int _themeModeIndex(ThemeMode mode) {
     switch (mode) {
       case ThemeMode.system:
@@ -618,17 +687,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  Text(
-                    'Clay Palettes',
-                    style: Theme.of(context).textTheme.labelLarge,
+                  Expanded(
+                    child: Text(
+                      'Clay Palettes',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
                   ),
-                  const Spacer(),
-                  Text(
-                    activePreset.label,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: p.schedule,
-                          fontWeight: FontWeight.w700,
-                        ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      activePreset.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: p.schedule,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
                   ),
                 ],
               ),
@@ -876,15 +954,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Lock Mood Journal'),
                       value: lp.lockJournal,
-                      onChanged: (v) =>
-                          los.updatePrefs(lp.copyWith(lockJournal: v)),
+                      onChanged: (v) async {
+                        if (!v) {
+                          final ok = await _verifyCurrentPinToUnlockSetting(
+                            'Mood Journal',
+                          );
+                          if (!ok) return;
+                        }
+                        await los.updatePrefs(lp.copyWith(lockJournal: v));
+                      },
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Lock Money Spaces'),
                       value: lp.lockMoney,
-                      onChanged: (v) =>
-                          los.updatePrefs(lp.copyWith(lockMoney: v)),
+                      onChanged: (v) async {
+                        if (!v) {
+                          final ok = await _verifyCurrentPinToUnlockSetting(
+                            'Money Spaces',
+                          );
+                          if (!ok) return;
+                        }
+                        await los.updatePrefs(lp.copyWith(lockMoney: v));
+                      },
                     ),
                   ],
                   const Divider(height: 20),
@@ -935,9 +1027,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 builder: (tileCtx) => ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(LucideIcons.smartphone, color: p.schedule),
-                  title: const Text('Widget Studio (8 Live Widgets)'),
-                  subtitle: const Text(
-                    'Today, Countdown, Checklist, Fuel, Fitness, Mind, Vault + Dynamic Island',
+                  title: Text(
+                    defaultTargetPlatform == TargetPlatform.android
+                        ? 'Widget Studio (3 Android Widgets)'
+                        : 'Widget Studio (8 Home & 6 Lock Widgets)',
+                  ),
+                  subtitle: Text(
+                    defaultTargetPlatform == TargetPlatform.android
+                        ? 'Today, Countdown & Interactive Routine Checklist'
+                        : 'Today, Countdown, Checklist, Fuel, Fitness, Mind, Vault + Dynamic Island',
                   ),
                   trailing: const Icon(LucideIcons.chevronRight, size: 18),
                   onTap: () {
@@ -1092,6 +1190,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: (v) =>
                     ctrl.updateSettings(s.copyWith(morningSummaryEnabled: v)),
               ),
+              if (s.morningSummaryEnabled)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => _pickMinutes(
+                      current: s.morningSummaryMinutes,
+                      onPicked: (m) => ctrl.updateSettings(
+                        s.copyWith(morningSummaryMinutes: m),
+                      ),
+                    ),
+                    child: Text(
+                      'Change morning time (${_fmtMins(s.morningSummaryMinutes)})',
+                    ),
+                  ),
+                ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Evening Summary'),
@@ -1100,6 +1213,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: (v) =>
                     ctrl.updateSettings(s.copyWith(eveningSummaryEnabled: v)),
               ),
+              if (s.eveningSummaryEnabled)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => _pickMinutes(
+                      current: s.eveningSummaryMinutes,
+                      onPicked: (m) => ctrl.updateSettings(
+                        s.copyWith(eveningSummaryMinutes: m),
+                      ),
+                    ),
+                    child: Text(
+                      'Change evening time (${_fmtMins(s.eveningSummaryMinutes)})',
+                    ),
+                  ),
+                ),
               const SizedBox(height: 10),
               Text('Alert Sound',
                   style: Theme.of(context).textTheme.labelLarge),

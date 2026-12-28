@@ -86,9 +86,13 @@ class RoutinesHubScreen extends StatelessWidget {
                           children: [
                             Icon(LucideIcons.flame, color: p.routine, size: 19),
                             const SizedBox(width: 8),
-                            Text(
-                              '12-Week Consistency',
-                              style: Theme.of(context).textTheme.titleLarge,
+                            Expanded(
+                              child: Text(
+                                '12-Week Consistency',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
                             ),
                           ],
                         ),
@@ -393,19 +397,19 @@ class RoutinesHubScreen extends StatelessWidget {
                                   ],
                                 ),
                               const SizedBox(height: 10),
-                              Row(
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
                                 children: [
                                   _StatBadge(
                                     label: 'Best',
                                     value: '${stats.longestStreak}d',
                                   ),
-                                  const SizedBox(width: 8),
                                   _StatBadge(
                                     label: '30d rate',
                                     value:
                                         '${(stats.completionRate30d * 100).round()}%',
                                   ),
-                                  const SizedBox(width: 8),
                                   _StatBadge(
                                     label: 'Mastery',
                                     value: '${stats.mastery60Reps}/60',
@@ -526,9 +530,30 @@ class RoutinesHubScreen extends StatelessWidget {
                                     icon: LucideIcons.check,
                                     color: p.routine,
                                     compact: true,
-                                    onPressed: () {
+                                    onPressed: () async {
                                       SoundHaptics.checkDone();
-                                      controller.markItemDone(r, day: now);
+                                      final wasDone =
+                                          todayState == CompletionState.done;
+                                      final undo = await controller
+                                          .toggleItemDoneWithUndo(r, day: now);
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .clearSnackBars();
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              wasDone
+                                                  ? 'Unchecked "${r.title}"'
+                                                  : 'Completed "${r.title}"',
+                                            ),
+                                            action: SnackBarAction(
+                                              label: 'Undo',
+                                              onPressed: undo,
+                                            ),
+                                          ),
+                                        );
+                                      }
                                     },
                                   ),
                                   ClayChip(
@@ -743,7 +768,7 @@ class _CeramicStudioShelf extends StatelessWidget {
               crossAxisCount: 2,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
-              childAspectRatio: 2.15,
+              childAspectRatio: 1.60,
             ),
             itemBuilder: (context, idx) {
               final k = keepsakes[idx];
@@ -1003,7 +1028,7 @@ class _RoutineStepTimerScreenState extends State<RoutineStepTimerScreen>
       });
       await LiveActivityService.endKinds(const ['routine']);
       _islandStarted = false;
-      await widget.controller.markItemDone(widget.routine);
+      await widget.controller.setItemDoneExplicit(widget.routine, done: true);
       if (mounted) {
         SoundHaptics.celebrate();
         ScaffoldMessenger.of(context).showSnackBar(

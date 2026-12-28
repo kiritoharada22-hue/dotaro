@@ -526,7 +526,10 @@ class ItemDetailScreen extends StatelessWidget {
                                         action: SnackBarAction(
                                           label: 'Mark Done',
                                           onPressed: () =>
-                                              controller.markItemDone(item),
+                                              controller.setItemDoneExplicit(
+                                            item,
+                                            done: true,
+                                          ),
                                         ),
                                       ),
                                     );

@@ -150,7 +150,9 @@ class WidgetStudioScreen extends StatelessWidget {
 
                   // iOS Lock Screen Widgets Preview (All 6 Rich Widgets!)
                   Text(
-                    '6 Lock Screen Widgets (iOS 16+ · Animated Counters)',
+                    defaultTargetPlatform == TargetPlatform.android
+                        ? 'iOS Lock Screen Preview (6 Animated Widgets on iOS 16+)'
+                        : '6 Lock Screen Widgets (iOS 16+ · Animated Counters)',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -277,6 +279,13 @@ class WidgetStudioScreen extends StatelessWidget {
                   const SizedBox(height: 22),
 
                   // NEW Large 4x4 Life OS Command Center Widget
+                  if (defaultTargetPlatform == TargetPlatform.android) ...[
+                    Text(
+                      'Android includes 3 native Home widgets (Today, Countdown & Interactive Checklist) plus previews of all 8 Dotaro Life OS layouts below:',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Text(
                     '1. Large 4×4 Life OS Command Center (NEW)',
                     style: Theme.of(context).textTheme.titleMedium,
@@ -294,14 +303,18 @@ class WidgetStudioScreen extends StatelessWidget {
                           children: [
                             DotaroBead(color: p.deadline, size: 8),
                             const SizedBox(width: 7),
-                            Text(
-                              'DOTARO · ${snap.dateLabel.toUpperCase()}',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            Expanded(
+                              child: Text(
+                                'DOTARO · ${snap.dateLabel.toUpperCase()}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
                             ),
-                            const Spacer(),
+                            const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 9,

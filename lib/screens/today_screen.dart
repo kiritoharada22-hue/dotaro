@@ -707,89 +707,105 @@ class _TodayScreenState extends State<TodayScreen> {
                       const SizedBox(height: 11),
                       Row(
                         children: [
-                          InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () => _cycleEnergy(todayEnergy),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 3,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    todayEnergy == null
-                                        ? LucideIcons.sparkles
-                                        : _energyIcon(todayEnergy),
-                                    size: 13.5,
-                                    color: todayEnergy == null
-                                        ? p.textMuted
-                                        : _energyColor(p, todayEnergy),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    todayEnergy?.label ?? 'Set pace',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: p.textPrimary,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          Builder(
-                            builder: (capCtx) {
-                              final capColor = capacityRatio > 1.0
-                                  ? p.danger
-                                  : (capacityRatio >= 0.85
-                                      ? p.warning
-                                      : p.routine);
-                              return InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () => MorningPlanScreen.open(
-                                  capCtx,
-                                  controller: ctrl,
+                          Flexible(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => _cycleEnergy(todayEnergy),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 3,
                                 ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 3,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: BoxDecoration(
-                                          color: capColor,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        '$schedStr / ${capacityMins ~/ 60}h load',
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      todayEnergy == null
+                                          ? LucideIcons.sparkles
+                                          : _energyIcon(todayEnergy),
+                                      size: 13.5,
+                                      color: todayEnergy == null
+                                          ? p.textMuted
+                                          : _energyColor(p, todayEnergy),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        todayEnergy?.label ?? 'Set pace',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: Theme.of(context)
                                             .textTheme
                                             .bodySmall
                                             ?.copyWith(
-                                              color: p.textSecondary,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                              color: p.textPrimary,
+                                              fontWeight: FontWeight.w700,
                                             ),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
-                              );
-                            },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Builder(
+                                builder: (capCtx) {
+                                  final capColor = capacityRatio > 1.0
+                                      ? p.danger
+                                      : (capacityRatio >= 0.85
+                                          ? p.warning
+                                          : p.routine);
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => MorningPlanScreen.open(
+                                      capCtx,
+                                      controller: ctrl,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 3,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            decoration: BoxDecoration(
+                                              color: capColor,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              '$schedStr / ${capacityMins ~/ 60}h load',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color: p.textSecondary,
+                                                    fontFeatures: const [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -1610,11 +1626,15 @@ class _EditorialSectionHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(6, 22, 4, 8),
       child: Row(
         children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontSize: 16.5,
-                ),
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontSize: 16.5,
+                  ),
+            ),
           ),
           const SizedBox(width: 7),
           Text(
@@ -1624,25 +1644,41 @@ class _EditorialSectionHeader extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           if (trailingWidget != null)
-            trailingWidget!
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: trailingWidget!,
+                ),
+              ),
+            )
           else if (trailingLabel != null && onTrailingTapWithContext != null)
-            Builder(
-              builder: (btnCtx) => InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => onTrailingTapWithContext!(btnCtx),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Text(
-                    trailingLabel!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: trailingColor ?? p.schedule,
-                          fontWeight: FontWeight.w700,
-                        ),
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Builder(
+                  builder: (btnCtx) => InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => onTrailingTapWithContext!(btnCtx),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        trailingLabel!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: trailingColor ?? p.schedule,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    ),
                   ),
                 ),
               ),

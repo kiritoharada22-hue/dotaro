@@ -68,10 +68,21 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
       lastDate: DateTime(now.year + 5),
     );
     if (d == null || !mounted) return;
+    final bool isPickedToday =
+        RepeatEngine.dateOnly(d) == RepeatEngine.dateOnly(now);
+    final TimeOfDay initialT;
+    if (isPickedToday && now.hour >= 20) {
+      final bump = now.add(const Duration(minutes: 30));
+      final cap = DateTime(now.year, now.month, now.day, 23, 55);
+      final chosen = bump.isAfter(cap) ? cap : bump;
+      initialT = TimeOfDay(hour: chosen.hour, minute: chosen.minute);
+    } else {
+      initialT = TimeOfDay(hour: (now.hour + 1).clamp(9, 20), minute: 0);
+    }
     final t = await showTimePicker(
       context: context,
       useRootNavigator: false,
-      initialTime: TimeOfDay(hour: (now.hour + 1).clamp(9, 20), minute: 0),
+      initialTime: initialT,
     );
     if (t == null || !mounted) return;
     final dt = DateTime(d.year, d.month, d.day, t.hour, t.minute);
@@ -82,10 +93,15 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
       scheduleEnd: dt.add(const Duration(minutes: 45)),
     );
     if (mounted) {
+      ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'Scheduled "${item.title}" for ${DateFormat('EEE d MMM, HH:mm').format(dt)}',
+          ),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => widget.controller.saveItem(item),
           ),
         ),
       );
@@ -147,11 +163,15 @@ class _InboxTriageScreenState extends State<InboxTriageScreen> {
             ] else ...[
               Row(
                 children: [
-                  Text(
-                    'Brain Dump & Triage',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      'Brain Dump & Triage',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   ClayCard(
                     borderRadius: 16,
                     elevation: 0.4,

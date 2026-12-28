@@ -235,7 +235,14 @@ class _PrecisionTimeSheetState extends State<_PrecisionTimeSheet> {
                   onSelected: (idx) {
                     if (_modeIndex == 1 && idx == 0) {
                       _commitTextInputs();
-                      _syncWheelAndText(_hour, _minute, animateWheel: false);
+                      final oldH = _hourCtrl;
+                      final oldM = _minCtrl;
+                      _hourCtrl = FixedExtentScrollController(initialItem: _hour);
+                      _minCtrl = FixedExtentScrollController(initialItem: _minute);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        oldH.dispose();
+                        oldM.dispose();
+                      });
                     } else if (idx == 1) {
                       _hourTextCtrl.text = _pad(_hour);
                       _minTextCtrl.text = _pad(_minute);

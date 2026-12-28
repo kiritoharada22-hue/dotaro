@@ -63,6 +63,9 @@ class _MobileInlineMediaWebViewState extends State<_MobileInlineMediaWebView> {
           onPageFinished: (_) {
             if (mounted) setState(() => _loading = false);
           },
+          onWebResourceError: (_) {
+            if (mounted) setState(() => _loading = false);
+          },
         ),
       );
 

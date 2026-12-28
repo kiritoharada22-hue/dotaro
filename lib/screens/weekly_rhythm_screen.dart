@@ -395,16 +395,21 @@ class _WeeklyRhythmScreenState extends State<WeeklyRhythmScreen> {
                                 .titleSmall
                                 ?.copyWith(color: posterPalette.textPrimary),
                           ),
-                          const Spacer(),
-                          Text(
-                            'Every dot in sight',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: posterPalette.textMuted,
-                                  letterSpacing: 0.4,
-                                ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Every dot in sight',
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: posterPalette.textMuted,
+                                    letterSpacing: 0.4,
+                                  ),
+                            ),
                           ),
                         ],
                       ),

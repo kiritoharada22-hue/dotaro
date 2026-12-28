@@ -97,6 +97,9 @@ class StreakEngine {
     if (routine.repeatRule.frequency == RepeatFrequency.timesPerWeek) {
       final quota = (routine.repeatRule.timesPerWeek ?? 3).clamp(1, 7);
       var currentWeekStreak = 0;
+      var countingCurrent = true;
+      var longestWeekStreak = 0;
+      var runWeekStreak = 0;
       for (var w = 0; w < 52; w++) {
         final wStart = weekStart.subtract(Duration(days: w * 7));
         if (wStart.add(const Duration(days: 6)).isBefore(anchor)) break;
@@ -109,16 +112,23 @@ class StreakEngine {
           }
         }
         if (hits >= quota) {
-          currentWeekStreak++;
+          if (countingCurrent) currentWeekStreak++;
+          runWeekStreak++;
+          if (runWeekStreak > longestWeekStreak) {
+            longestWeekStreak = runWeekStreak;
+          }
         } else {
           if (w == 0) continue; // Current week still in progress
-          break;
+          countingCurrent = false;
+          runWeekStreak = 0;
         }
       }
       final rate = (weeklyDoneCount / quota).clamp(0.0, 1.0);
       return StreakStats(
         currentStreak: currentWeekStreak,
-        longestStreak: currentWeekStreak,
+        longestStreak: longestWeekStreak < currentWeekStreak
+            ? currentWeekStreak
+            : longestWeekStreak,
         totalDone: totalDone,
         totalSkipped: totalSkipped,
         completionRate30d: rate,

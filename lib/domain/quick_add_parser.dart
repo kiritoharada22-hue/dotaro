@@ -233,10 +233,28 @@ class QuickAddParser {
       targetDate = targetDate.add(const Duration(days: 2));
     }
 
-    // Time resolution
-    int hour = relativeStart?.hour ??
-        (type == ItemType.deadline ? 18 : (clock.hour + 1).clamp(8, 21));
-    int minute = relativeStart?.minute ?? 0;
+    // Time resolution (never schedules past-21:00 default times in the past!)
+    final bool isSameDayToday = targetDate.year == clock.year &&
+        targetDate.month == clock.month &&
+        targetDate.day == clock.day;
+    int defaultHour;
+    int defaultMinute = 0;
+    if (relativeStart != null) {
+      defaultHour = relativeStart.hour;
+      defaultMinute = relativeStart.minute;
+    } else if (type == ItemType.deadline) {
+      defaultHour = 18;
+    } else if (isSameDayToday && clock.hour >= 21) {
+      final bump = clock.add(const Duration(minutes: 30));
+      final cap = DateTime(clock.year, clock.month, clock.day, 23, 55);
+      final chosen = bump.isAfter(cap) ? cap : bump;
+      defaultHour = chosen.hour;
+      defaultMinute = chosen.minute;
+    } else {
+      defaultHour = (clock.hour + 1).clamp(8, 21);
+    }
+    int hour = defaultHour;
+    int minute = defaultMinute;
     int? endHour;
     int? endMinute;
 

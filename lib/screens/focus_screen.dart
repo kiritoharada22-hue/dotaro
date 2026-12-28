@@ -363,11 +363,15 @@ class _FocusScreenState extends State<FocusScreen> {
             ] else ...[
               Row(
                 children: [
-                  Text(
-                    '$totalMinutes min focused · ${ctrl.firedVesselsCount} ${ctrl.firedVesselsCount == 1 ? 'vessel' : 'vessels'}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  Expanded(
+                    child: Text(
+                      '$totalMinutes min focused · ${ctrl.firedVesselsCount} ${ctrl.firedVesselsCount == 1 ? 'vessel' : 'vessels'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   Tooltip(
                     message:
                         'Kiln glaze ${(glazeProgress * 100).round()}% fired',
@@ -1005,7 +1009,7 @@ class _FocusScreenState extends State<FocusScreen> {
           child: Row(
             children: [
               CeramicVinylDisc(
-                playing: _audio.isPlaying,
+                playing: _audio.isPlaying && _audio.activeStation != null,
                 labelColor: stationAccent,
                 size: 48,
               ),
@@ -1093,7 +1097,55 @@ class _FocusScreenState extends State<FocusScreen> {
             ],
           ],
         ),
+        const SizedBox(height: 10),
+        _buildStreamVolumeSlider(context, p, stationAccent, 'Radio Volume'),
       ],
+    );
+  }
+
+  Widget _buildStreamVolumeSlider(
+    BuildContext context,
+    TempoPalette p,
+    Color accent,
+    String label,
+  ) {
+    final volPct = (_audio.volume * 100).round();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: p.clayWell,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          Icon(LucideIcons.volume2, size: 15, color: p.textMuted),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+          Expanded(
+            child: Slider(
+              value: _audio.volume.clamp(0.0, 1.0),
+              min: 0.0,
+              max: 1.0,
+              activeColor: p.isDark ? accent : p.textPrimary,
+              inactiveColor: p.clayBorder,
+              onChanged: (v) => _audio.setVolume(v),
+            ),
+          ),
+          SizedBox(
+            width: 34,
+            child: Text(
+              '$volPct%',
+              textAlign: TextAlign.right,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1213,6 +1265,8 @@ class _FocusScreenState extends State<FocusScreen> {
               ],
             ],
           ),
+        const SizedBox(height: 10),
+        _buildStreamVolumeSlider(context, p, accent, 'Music Volume'),
       ],
     );
   }

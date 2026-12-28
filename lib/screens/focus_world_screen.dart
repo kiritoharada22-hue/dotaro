@@ -244,11 +244,14 @@ class _ChainedRitualsTab extends StatelessWidget {
           const SizedBox(height: 16),
         ],
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Chained Routine Stacks',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                'Chained Routine Stacks',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             TextButton.icon(
               onPressed: () => _showCreateRitualDialog(context),
@@ -296,7 +299,15 @@ class _ChainedRitualsTab extends StatelessWidget {
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Delete stack',
-                        onPressed: () => los.deleteRitual(r.id),
+                        onPressed: () async {
+                          if (await confirmDotaroDelete(
+                            context,
+                            title: 'Delete "${r.name}" stack?',
+                            message: 'Remove this chained routine stack?',
+                          )) {
+                            await los.deleteRitual(r.id);
+                          }
+                        },
                         icon: Icon(
                           LucideIcons.trash2,
                           size: 15,
@@ -559,25 +570,37 @@ class _StudyFlashcardsTabState extends State<_StudyFlashcardsTab> {
               child: Column(
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        '${current.deck.toUpperCase()} · BOX ${current.box}/5',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: p.warning,
-                              fontWeight: FontWeight.w800,
-                            ),
+                      Expanded(
+                        child: Text(
+                          '${current.deck.toUpperCase()} · BOX ${current.box}/5',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: p.warning,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                        ),
                       ),
+                      const SizedBox(width: 6),
                       Text(
-                        _flipped ? 'ANSWER' : 'TAP TO FLIP',
+                        _flipped ? 'ANSWER' : 'TAP',
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Delete card',
-                        onPressed: () {
-                          los.deleteFlashcard(current.id);
-                          setState(() => _flipped = false);
+                        onPressed: () async {
+                          if (!await confirmDotaroDelete(
+                            context,
+                            title: 'Delete flashcard?',
+                            message: 'Permanently remove this study card from ${current.deck}?',
+                          )) {
+                            return;
+                          }
+                          await los.deleteFlashcard(current.id);
+                          if (mounted) setState(() => _flipped = false);
                         },
                         icon: Icon(
                           LucideIcons.trash2,

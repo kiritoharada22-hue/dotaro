@@ -770,14 +770,19 @@ class _ClayChipState extends State<ClayChip> {
                         ),
                         const SizedBox(width: 6),
                       ],
-                      Text(
-                        widget.label,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                              fontSize: 13,
-                              color: widget.selected
-                                  ? Colors.white
-                                  : p.textPrimary,
-                            ),
+                      Flexible(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.labelLarge?.copyWith(
+                                    fontSize: 13,
+                                    color: widget.selected
+                                        ? Colors.white
+                                        : p.textPrimary,
+                                  ),
+                        ),
                       ),
                     ],
                   ),

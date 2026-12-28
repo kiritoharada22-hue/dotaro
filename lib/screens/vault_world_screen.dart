@@ -166,7 +166,15 @@ class _PorcelainNotesTab extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete note',
-                          onPressed: () => los.deleteNote(note.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${note.title}"?',
+                              message: 'This note and its checklist will be permanently deleted.',
+                            )) {
+                              await los.deleteNote(note.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 15,
@@ -619,45 +627,60 @@ class _MoneySpacesTab extends StatelessWidget {
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        ClayButton(
-                          label: bill.recurringMonthly
-                              ? 'Mark Paid & Next Month'
-                              : 'Mark Paid',
-                          icon: LucideIcons.check,
-                          color: p.routine,
-                          compact: true,
-                          onPressed: () async {
-                            final paidBill = await los.markBillPaid(bill.id);
-                            if (paidBill?.linkedDeadlineId != null) {
-                              final linked = controller.items
-                                  .where((i) => i.id == paidBill!.linkedDeadlineId)
-                                  .firstOrNull;
-                              if (linked != null) {
-                                await controller.setItemDoneExplicit(
-                                  linked,
-                                  done: true,
-                                  skipLinkedBillSync: true,
-                                );
-                              }
-                            }
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    bill.recurringMonthly
-                                        ? 'Paid "${bill.title}" · logged expense & rolled to next month (+10 Clay)'
-                                        : 'Paid "${bill.title}" & logged expense (+10 Clay)',
-                                  ),
-                                ),
-                              );
-                            }
-                          },
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ClayButton(
+                              label: bill.recurringMonthly
+                                  ? 'Mark Paid · Next Mo'
+                                  : 'Mark Paid',
+                              icon: LucideIcons.check,
+                              color: p.routine,
+                              compact: true,
+                              onPressed: () async {
+                                final paidBill =
+                                    await los.markBillPaid(bill.id);
+                                if (paidBill?.linkedDeadlineId != null) {
+                                  final linked = controller.items
+                                      .where((i) =>
+                                          i.id == paidBill!.linkedDeadlineId)
+                                      .firstOrNull;
+                                  if (linked != null) {
+                                    await controller.setItemDoneExplicit(
+                                      linked,
+                                      done: true,
+                                      skipLinkedBillSync: true,
+                                    );
+                                  }
+                                }
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        bill.recurringMonthly
+                                            ? 'Paid "${bill.title}" · logged expense & rolled to next month (+10 Clay)'
+                                            : 'Paid "${bill.title}" & logged expense (+10 Clay)',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 6),
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete bill',
                           onPressed: () async {
+                            if (!await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${bill.title}" bill?',
+                              message:
+                                  'Removes this bill deadline and its synced alert.',
+                            )) {
+                              return;
+                            }
                             if (bill.linkedDeadlineId != null) {
                               await controller.deleteItem(bill.linkedDeadlineId!);
                             }
@@ -700,11 +723,15 @@ class _MoneySpacesTab extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Text(
-                      'This Month by Category',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    Expanded(
+                      child: Text(
+                        'This Month by Category',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Text(
                       '$cur${monthTotal.toStringAsFixed(2)}',
                       style: Theme.of(context)
@@ -812,7 +839,15 @@ class _MoneySpacesTab extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete expense',
-                          onPressed: () => los.deleteExpense(e.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${e.title}"?',
+                              message: 'Remove this expense entry?',
+                            )) {
+                              await los.deleteExpense(e.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.x,
                             size: 14,
@@ -884,7 +919,15 @@ class _MoneySpacesTab extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete jar',
-                          onPressed: () => los.deleteSavingsJar(jar.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${jar.title}" jar?',
+                              message: 'Remove this savings jar and its tracked balance?',
+                            )) {
+                              await los.deleteSavingsJar(jar.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 14,
@@ -1010,7 +1053,16 @@ class _MoneySpacesTab extends StatelessWidget {
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      onPressed: () => los.deleteSubscription(sub.id),
+                      tooltip: 'Delete subscription',
+                      onPressed: () async {
+                        if (await confirmDotaroDelete(
+                          context,
+                          title: 'Delete "${sub.name}"?',
+                          message: 'Remove this recurring subscription?',
+                        )) {
+                          await los.deleteSubscription(sub.id);
+                        }
+                      },
                       icon: Icon(LucideIcons.x, size: 15, color: p.textMuted),
                     ),
                   ],
@@ -1818,7 +1870,15 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete item',
-                          onPressed: () => los.deleteShelfItem(item.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${item.title}"?',
+                              message: 'Remove this item from your Media Shelf?',
+                            )) {
+                              await los.deleteShelfItem(item.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 14,
@@ -1838,59 +1898,74 @@ class _MediaShelfTabState extends State<_MediaShelfTab> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
                       children: [
                         // 1-5 Star Rating
-                        for (var star = 1; star <= 5; star++)
-                          GestureDetector(
-                            onTap: () => los.updateShelfItem(
-                              item.copyWith(rating: star),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 3),
-                              child: Icon(
-                                LucideIcons.star,
-                                size: 15,
-                                color: star <= item.rating
-                                    ? p.sunshine
-                                    : p.textMuted.withValues(alpha: 0.35),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var star = 1; star <= 5; star++)
+                              GestureDetector(
+                                onTap: () => los.updateShelfItem(
+                                  item.copyWith(rating: star),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 3),
+                                  child: Icon(
+                                    LucideIcons.star,
+                                    size: 15,
+                                    color: star <= item.rating
+                                        ? p.sunshine
+                                        : p.textMuted.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isBook && los.readingShelfItemId != item.id)
+                              ClayChip(
+                                label: readMins > 0
+                                    ? 'Read (${readMins}m)'
+                                    : 'Read Timer',
+                                icon: LucideIcons.play,
+                                selected: false,
+                                color: p.schedule,
+                                onTap: () => los.startReadingSession(item.id),
+                              ),
+                            if (item.progress > 0) ...[
+                              const SizedBox(width: 6),
+                              ClayIconButton(
+                                icon: LucideIcons.minus,
+                                tooltip: 'Step back progress',
+                                size: 32,
+                                onPressed: () => los.updateShelfItem(
+                                  item.copyWith(
+                                    progress: (item.progress - (isBook ? 10 : 20))
+                                        .clamp(0, item.total),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 6),
+                            ClayIconButton(
+                              icon: LucideIcons.plus,
+                              tooltip: 'Advance progress',
+                              size: 32,
+                              onPressed: () => los.updateShelfItem(
+                                item.copyWith(
+                                  progress: (item.progress + (isBook ? 10 : 20))
+                                      .clamp(0, item.total),
+                                ),
                               ),
                             ),
-                          ),
-                        const Spacer(),
-                        if (isBook && los.readingShelfItemId != item.id)
-                          ClayChip(
-                            label: readMins > 0 ? 'Read (${readMins}m)' : 'Read Timer',
-                            icon: LucideIcons.play,
-                            selected: false,
-                            color: p.schedule,
-                            onTap: () => los.startReadingSession(item.id),
-                          ),
-                        if (item.progress > 0) ...[
-                          const SizedBox(width: 6),
-                          ClayIconButton(
-                            icon: LucideIcons.minus,
-                            tooltip: 'Step back progress',
-                            size: 32,
-                            onPressed: () => los.updateShelfItem(
-                              item.copyWith(
-                                progress: (item.progress - (isBook ? 10 : 20))
-                                    .clamp(0, item.total),
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 6),
-                        ClayIconButton(
-                          icon: LucideIcons.plus,
-                          tooltip: 'Advance progress',
-                          size: 32,
-                          onPressed: () => los.updateShelfItem(
-                            item.copyWith(
-                              progress: (item.progress + (isBook ? 10 : 20))
-                                  .clamp(0, item.total),
-                            ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
@@ -2164,7 +2239,16 @@ class _CirclePeopleTab extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Remove from Circle',
-                          onPressed: () => los.deleteCirclePerson(person.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Remove "${person.name}"?',
+                              message:
+                                  'Removes this person, birthday reminder, and gift notes from Circle.',
+                            )) {
+                              await los.deleteCirclePerson(person.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 14,
@@ -2547,32 +2631,41 @@ class _CeramicToolboxTabState extends State<_CeramicToolboxTab> {
                 }).toList(),
               ),
               const SizedBox(height: 10),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
-                  Text('Split', style: Theme.of(context).textTheme.labelLarge),
-                  const SizedBox(width: 10),
-                  ClayIconButton(
-                    icon: LucideIcons.minus,
-                    tooltip: 'Fewer people',
-                    size: 32,
-                    onPressed: _splitPeople > 1
-                        ? () => setState(() => _splitPeople--)
-                        : null,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Split',
+                          style: Theme.of(context).textTheme.labelLarge),
+                      const SizedBox(width: 10),
+                      ClayIconButton(
+                        icon: LucideIcons.minus,
+                        tooltip: 'Fewer people',
+                        size: 32,
+                        onPressed: _splitPeople > 1
+                            ? () => setState(() => _splitPeople--)
+                            : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          '$_splitPeople',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      ClayIconButton(
+                        icon: LucideIcons.plus,
+                        tooltip: 'More people',
+                        size: 32,
+                        onPressed: () => setState(() => _splitPeople++),
+                      ),
+                    ],
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Text(
-                      '$_splitPeople',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  ClayIconButton(
-                    icon: LucideIcons.plus,
-                    tooltip: 'More people',
-                    size: 32,
-                    onPressed: () => setState(() => _splitPeople++),
-                  ),
-                  const Spacer(),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [

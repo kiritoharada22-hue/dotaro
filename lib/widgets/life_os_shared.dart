@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/life_os_models.dart';
 import '../screens/add_edit_sheet.dart';
+import '../screens/item_detail_screen.dart';
 import '../screens/settings_screen.dart';
 import '../services/sound_haptics.dart';
 import '../state/tempo_controller.dart';
@@ -576,8 +577,16 @@ class _AllToolsBentoSheetState extends State<AllToolsBentoSheet> {
                               vertical: 10,
                             ),
                             onTap: () {
-                              Navigator.of(context).pop();
-                              los.navigateTo(DotaroWorld.plan, subtab: 'Library');
+                              final nav = Navigator.of(context);
+                              nav.pop();
+                              nav.push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => ItemDetailScreen(
+                                    controller: widget.controller,
+                                    itemId: item.id,
+                                  ),
+                                ),
+                              );
                             },
                             child: Row(
                               children: [
@@ -615,7 +624,7 @@ class _AllToolsBentoSheetState extends State<AllToolsBentoSheet> {
                         crossAxisCount: 2,
                         crossAxisSpacing: 10,
                         mainAxisSpacing: 10,
-                        childAspectRatio: 1.55,
+                        childAspectRatio: 1.32,
                       ),
                       itemBuilder: (context, idx) {
                         final t = tiles[idx];
@@ -1175,4 +1184,37 @@ class _StatChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Reusable confirmation dialog preventing accidental one-tap deletion of
+/// notes, bills, goals, savings jars, subscriptions, contacts, and workouts.
+Future<bool> confirmDotaroDelete(
+  BuildContext context, {
+  required String title,
+  String? message,
+  String confirmLabel = 'Delete',
+}) async {
+  final p = TempoPalette.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    useRootNavigator: false,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: Text(
+        message ?? 'This item will be permanently removed from this device.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: p.danger),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
 }

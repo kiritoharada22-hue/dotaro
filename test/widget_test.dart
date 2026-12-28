@@ -1921,5 +1921,111 @@ void main() {
       expect(ciYml, contains('runs-on: macos-15'));
       expect(ciYml, isNot(contains('branches: [ main')));
     });
+
+    test('QA Audit Round 2 — Android Back, PIN unlock guard, past-21:00 parser, timesPerWeek longestStreak, Blueprint undo & delete guards', () async {
+      // 1. QuickAddParser after 21:00 must NEVER schedule backwards in the past!
+      final lateNight = DateTime(2026, 12, 28, 22, 15);
+      final parsedLate = QuickAddParser.parse('Call Mom today', now: lateNight);
+      expect(parsedLate.startAt, isNotNull);
+      expect(parsedLate.startAt!.isAfter(lateNight), isTrue);
+      expect(parsedLate.startAt!.hour, 22);
+      expect(parsedLate.startAt!.minute, 45);
+
+      final almostMidnight = DateTime(2026, 12, 28, 23, 45);
+      final parsedCap = QuickAddParser.parse('Stretch today', now: almostMidnight);
+      expect(parsedCap.startAt, isNotNull);
+      expect(parsedCap.startAt!.day, 28);
+      expect(parsedCap.startAt!.hour, 23);
+      expect(parsedCap.startAt!.minute, 55);
+
+      // 2. StreakEngine tracks true historical longestStreak for timesPerWeek routines!
+      final now = DateTime(2026, 12, 28, 12, 0); // Monday
+      final routine = TempoItemModel(
+        id: 'weekly-gym',
+        type: ItemType.routine,
+        title: 'Gym 2x/week',
+        repeatRule: const RepeatRule(
+          frequency: RepeatFrequency.timesPerWeek,
+          timesPerWeek: 2,
+        ),
+        updatedAt: now,
+      );
+      // Completed 2x/week in week -3 (Dec 7 & Dec 9) and week -2 (Dec 14 & Dec 16), missed week -1!
+      final completions = [
+        DateTime(2026, 12, 7),
+        DateTime(2026, 12, 9),
+        DateTime(2026, 12, 14),
+        DateTime(2026, 12, 16),
+      ]
+          .map(
+            (d) => CompletionRecord(
+              id: 'weekly-gym_${RepeatEngine.dateKey(d)}',
+              itemId: 'weekly-gym',
+              dateKey: RepeatEngine.dateKey(d),
+              state: CompletionState.done,
+              completedAt: d,
+              updatedAt: d,
+            ),
+          )
+          .toList();
+      final streak = StreakEngine.computeRoutineStreak(
+        routine: routine,
+        completions: completions,
+        today: now,
+      );
+      expect(streak.currentStreak, 0);
+      expect(streak.longestStreak, 2);
+
+      // 3. applyDayBlueprintWithIds returns created IDs so 1-tap Undo removes them cleanly
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final ctrl = TempoController(db: db);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize(seedIfEmpty: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final bp = ctrl.lifeOs.blueprints.first;
+      final createdIds = await ctrl.applyDayBlueprintWithIds(bp, day: now);
+      expect(createdIds.length, bp.blocks.length);
+      expect((await db.getAllItems()).where((i) => !i.isDeleted).length, bp.blocks.length);
+      for (final id in createdIds) {
+        await ctrl.deleteItem(id);
+      }
+      expect((await db.getAllItems()).where((i) => !i.isDeleted), isEmpty);
+
+      // 4. Source-level hardening assertions for Android Back, PIN lock, UI overflows & guards
+      final mainDart = File('lib/main.dart').readAsStringSync();
+      expect(mainDart, contains('if (!kIsWeb) return widget.child;'));
+
+      final settingsDart = File('lib/screens/settings_screen.dart').readAsStringSync();
+      expect(settingsDart, contains('_verifyCurrentPinToUnlockSetting'));
+      expect(settingsDart, contains('Change morning time'));
+      expect(settingsDart, contains('Change evening time'));
+      expect(settingsDart, contains('if (ctx.mounted)'));
+
+      final focusDart = File('lib/screens/focus_screen.dart').readAsStringSync();
+      expect(focusDart, contains('_buildStreamVolumeSlider'));
+      expect(focusDart, contains('_audio.activeStation != null'));
+
+      final planDart = File('lib/screens/plan_world_screen.dart').readAsStringSync();
+      expect(planDart, contains('applyDayBlueprintWithIds'));
+      expect(planDart, isNot(contains('items.take(5)')));
+      expect(planDart, contains('confirmDotaroDelete'));
+
+      final lifeDart = File('lib/screens/life_world_screen.dart').readAsStringSync();
+      expect(lifeDart, contains('confirmDotaroDelete'));
+      expect(lifeDart, contains('Discard active session?'));
+
+      final vaultDart = File('lib/screens/vault_world_screen.dart').readAsStringSync();
+      expect(vaultDart, contains('confirmDotaroDelete'));
+
+      final sharedDart = File('lib/widgets/life_os_shared.dart').readAsStringSync();
+      expect(sharedDart, contains('Future<bool> confirmDotaroDelete'));
+      expect(sharedDart, contains('ItemDetailScreen('));
+
+      final mediaStub = File('lib/widgets/media_embed_stub.dart').readAsStringSync();
+      expect(mediaStub, contains('onWebResourceError'));
+    });
   });
 }

@@ -135,15 +135,26 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
     _quickCtrl = TextEditingController();
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
 
+    final bool isBaseToday = RepeatEngine.dateOnly(baseDay) ==
+        RepeatEngine.dateOnly(now);
+    final DateTime defaultNewDt;
+    if (isBaseToday && now.hour >= 21) {
+      final bump = now.add(const Duration(minutes: 30));
+      final cap = DateTime(now.year, now.month, now.day, 23, 55);
+      defaultNewDt = bump.isAfter(cap) ? cap : bump;
+    } else {
+      defaultNewDt = DateTime(
+        baseDay.year,
+        baseDay.month,
+        baseDay.day,
+        (now.hour + 1).clamp(8, 21),
+        0,
+      );
+    }
+
     final initialDt = e != null
         ? (e.type == ItemType.deadline ? e.dueAt : e.startAt) ?? baseDay
-        : DateTime(
-            baseDay.year,
-            baseDay.month,
-            baseDay.day,
-            (now.hour + 1).clamp(8, 21),
-            0,
-          );
+        : defaultNewDt;
 
     _primaryDate = RepeatEngine.dateOnly(initialDt);
     _primaryTime = TimeOfDay(hour: initialDt.hour, minute: initialDt.minute);
@@ -712,12 +723,13 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                     final (okGps, msg, lat, lng) = await widget
                         .controller.locationService
                         .captureCurrentLocation();
+                    if (!ctx.mounted) return;
                     if (okGps && lat != null && lng != null) {
                       setDlg(() {
                         latCtrl.text = lat.toStringAsFixed(5);
                         lngCtrl.text = lng.toStringAsFixed(5);
                       });
-                    } else if (ctx.mounted) {
+                    } else {
                       ScaffoldMessenger.of(ctx)
                           .showSnackBar(SnackBar(content: Text(msg)));
                     }
@@ -1716,14 +1728,16 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                   }
                                 },
                               ),
-                              Row(
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Text(
                                     'Stop after count:',
                                     style:
                                         Theme.of(context).textTheme.bodySmall,
                                   ),
-                                  const SizedBox(width: 8),
                                   ClayChip(
                                     label: '∞',
                                     selected: _repeatCount == null,
@@ -1731,8 +1745,7 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                     onTap: () =>
                                         setState(() => _repeatCount = null),
                                   ),
-                                  const SizedBox(width: 6),
-                                  for (final c in const [5, 10, 14]) ...[
+                                  for (final c in const [5, 10, 14])
                                     ClayChip(
                                       label: '$c×',
                                       selected: _repeatCount == c,
@@ -1740,8 +1753,6 @@ class _AddEditItemSheetState extends State<AddEditItemSheet> {
                                       onTap: () =>
                                           setState(() => _repeatCount = c),
                                     ),
-                                    const SizedBox(width: 6),
-                                  ],
                                 ],
                               ),
                             ],

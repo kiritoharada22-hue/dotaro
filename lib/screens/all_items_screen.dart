@@ -339,9 +339,11 @@ class _AllItemsScreenState extends State<AllItemsScreen> {
         ),
         const SizedBox(height: 10),
 
-        // Quiet Ceramic Tag Lenses (evenly distributed — zero right-edge clip!)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        // Quiet Ceramic Tag Lenses (evenly wrapped — zero right-edge clip!)
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
           children: [
             for (final t in ItemTag.values)
               InkWell(

@@ -423,11 +423,14 @@ class _GymStudioView extends StatelessWidget {
 
         // Splits
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Workout Splits',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                'Workout Splits',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             TextButton.icon(
               onPressed: () => _showCreateSplitDialog(context),
@@ -471,7 +474,16 @@ class _GymStudioView extends StatelessWidget {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       tooltip: 'Delete split',
-                      onPressed: () => los.deleteGymSplit(split.id),
+                      onPressed: () async {
+                        if (await confirmDotaroDelete(
+                          context,
+                          title: 'Delete "${split.name}" split?',
+                          message:
+                              'Removes this workout template (past logged workouts remain intact).',
+                        )) {
+                          await los.deleteGymSplit(split.id);
+                        }
+                      },
                       icon: Icon(
                         LucideIcons.trash2,
                         size: 15,
@@ -611,7 +623,15 @@ class _GymStudioView extends StatelessWidget {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       tooltip: 'Delete session',
-                      onPressed: () => los.deleteGymSession(h.id),
+                      onPressed: () async {
+                        if (await confirmDotaroDelete(
+                          context,
+                          title: 'Delete "${h.splitName}" log?',
+                          message: 'Remove this completed gym workout from history?',
+                        )) {
+                          await los.deleteGymSession(h.id);
+                        }
+                      },
                       icon: Icon(
                         LucideIcons.trash2,
                         size: 14,
@@ -2981,18 +3001,27 @@ class _FuelTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Daily Protein & Fuel',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      'Daily Protein & Fuel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                  Text(
-                    '${los.todayProteinGrams}g / ${los.prefs.dailyProteinGoalG}g · ${los.todayCalories} kcal',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: p.routine,
-                          fontWeight: FontWeight.w800,
-                        ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '${los.todayProteinGrams}g / ${los.prefs.dailyProteinGoalG}g · ${los.todayCalories} kcal',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            color: p.routine,
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
                   ),
                 ],
               ),
@@ -3061,7 +3090,7 @@ class _FuelTab extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Recent Fuel Log (Tap × to Undo)',
+                  'Recent Fuel Log',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 8),
@@ -3084,7 +3113,15 @@ class _FuelTab extends StatelessWidget {
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Delete drink',
-                        onPressed: () => los.deleteDrinkEntry(d.id),
+                        onPressed: () async {
+                          if (await confirmDotaroDelete(
+                            context,
+                            title: 'Delete drink entry?',
+                            message: 'Remove "${d.name}" (${d.ml}ml)?',
+                          )) {
+                            await los.deleteDrinkEntry(d.id);
+                          }
+                        },
                         icon: Icon(LucideIcons.x, size: 13, color: p.textMuted),
                       ),
                     ],
@@ -3107,7 +3144,15 @@ class _FuelTab extends StatelessWidget {
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Delete fuel entry',
-                        onPressed: () => los.deleteProteinEntry(pr.id),
+                        onPressed: () async {
+                          if (await confirmDotaroDelete(
+                            context,
+                            title: 'Delete fuel log?',
+                            message: 'Remove "${pr.label}" (${pr.grams}g protein)?',
+                          )) {
+                            await los.deleteProteinEntry(pr.id);
+                          }
+                        },
                         icon: Icon(LucideIcons.x, size: 13, color: p.textMuted),
                       ),
                     ],
@@ -3212,11 +3257,14 @@ class _RhythmAndCleanStreaksTab extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Clean Streaks (Quit Bad Habits)',
-                      style: Theme.of(context).textTheme.titleSmall,
+                    Expanded(
+                      child: Text(
+                        'Clean Streaks (Quit Bad Habits)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
                     ),
                     TextButton(
                       onPressed: () => _showAddCleanStreak(context),
@@ -3288,7 +3336,16 @@ class _RhythmAndCleanStreaksTab extends StatelessWidget {
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             tooltip: 'Delete clean streak',
-                            onPressed: () => los.deleteCleanStreak(cs.id),
+                            onPressed: () async {
+                              if (await confirmDotaroDelete(
+                                context,
+                                title: 'Delete "${cs.title}"?',
+                                message:
+                                    'Remove this clean streak and its elapsed counter?',
+                              )) {
+                                await los.deleteCleanStreak(cs.id);
+                              }
+                            },
                             icon: Icon(LucideIcons.trash2,
                                 size: 14, color: p.textMuted),
                           ),
@@ -3622,21 +3679,20 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                   min: 3.0,
                   max: 12.0,
                   divisions: 18,
-                  value: _hours,
+                  value: _hours.clamp(3.0, 12.0),
                   onChanged: (v) => setState(() => _hours = v),
                 ),
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     for (var q = 1; q <= 5; q++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: ChoiceChip(
-                          label: Text('$q★'),
-                          selected: _quality == q,
-                          onSelected: (_) => setState(() => _quality = q),
-                        ),
+                      ChoiceChip(
+                        label: Text('$q★'),
+                        selected: _quality == q,
+                        onSelected: (_) => setState(() => _quality = q),
                       ),
-                    const Spacer(),
                     FilledButton(
                       onPressed: () {
                         los.logSleep(hours: _hours, quality: _quality);
@@ -3723,7 +3779,16 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete tracker',
-                          onPressed: () => los.deleteCustomIdleTracker(t.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${t.name}"?',
+                              message:
+                                  'Remove this custom tracker and all ${t.sessions.length} logged sessions?',
+                            )) {
+                              await los.deleteCustomIdleTracker(t.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 14,
@@ -3737,7 +3802,10 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ClayButton(
                           label: 'Start Check-In',
@@ -3746,7 +3814,6 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                           compact: true,
                           onPressed: () => los.startCustomTrackerCheckIn(t),
                         ),
-                        const SizedBox(width: 8),
                         ClayChip(
                           label: 'Track Now',
                           selected: false,
@@ -3824,7 +3891,16 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete sleep log',
-                          onPressed: () => los.deleteSleepEntry(entry.dateKey),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete sleep entry?',
+                              message:
+                                  'Remove sleep log for ${entry.dateKey} (${entry.hours.toStringAsFixed(1)} hrs)?',
+                            )) {
+                              await los.deleteSleepEntry(entry.dateKey);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.trash2,
                             size: 14,
@@ -3847,11 +3923,14 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'AM / PM Supplements & Care',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      'AM / PM Supplements & Care',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
                   TextButton(
                     onPressed: () => _showAddCareDialog(context),
@@ -3887,7 +3966,15 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Delete care item',
-                          onPressed: () => los.deleteCareItem(item.id),
+                          onPressed: () async {
+                            if (await confirmDotaroDelete(
+                              context,
+                              title: 'Delete "${item.title}"?',
+                              message: 'Remove this AM/PM care step?',
+                            )) {
+                              await los.deleteCareItem(item.id);
+                            }
+                          },
                           icon: Icon(
                             LucideIcons.x,
                             size: 14,
@@ -4384,7 +4471,17 @@ class _ActiveIdleSessionCard extends StatelessWidget {
           ),
           Center(
             child: TextButton(
-              onPressed: onCancel,
+              onPressed: () async {
+                if (await confirmDotaroDelete(
+                  context,
+                  title: 'Discard active session?',
+                  message:
+                      'Discard ${session.trackerName} (${RunRouteService.formatDuration(elapsedSec)}) without saving it?',
+                  confirmLabel: 'Discard',
+                )) {
+                  onCancel();
+                }
+              },
               child: Text(
                 'Discard session',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(

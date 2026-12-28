@@ -419,11 +419,15 @@ class _MoodJournalTabState extends State<_MoodJournalTab> {
             children: [
               Row(
                 children: [
-                  Text(
-                    'Year in Beads',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      'Year in Beads',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   Text(
                     '${los.journalEntries.length} logged',
                     style: Theme.of(context).textTheme.bodySmall,
@@ -890,11 +894,14 @@ class _CalmRoomTabState extends State<_CalmRoomTab> {
             children: [
               Row(
                 children: [
-                  Text(
-                    '5-4-3-2-1 Grounding',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      '5-4-3-2-1 Grounding',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                  const Spacer(),
                   if (_grounded.isNotEmpty)
                     TextButton(
                       onPressed: () => setState(() => _grounded.clear()),
@@ -1075,11 +1082,15 @@ class _CalmRoomTabState extends State<_CalmRoomTab> {
             children: [
               Row(
                 children: [
-                  Text(
-                    'Frosted Gratitude Jar',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      'Frosted Gratitude Jar',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   Text(
                     '${los.gratitudeJar.length} notes',
                     style: Theme.of(context).textTheme.bodySmall,
@@ -1177,11 +1188,18 @@ class _CalmRoomTabState extends State<_CalmRoomTab> {
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               tooltip: 'Delete memory',
-                              onPressed: () {
-                                if (_pulledMemory?.id == g.id) {
+                              onPressed: () async {
+                                if (!await confirmDotaroDelete(
+                                  context,
+                                  title: 'Remove gratitude note?',
+                                  message: 'Delete this memory from your Gratitude Jar?',
+                                )) {
+                                  return;
+                                }
+                                if (mounted && _pulledMemory?.id == g.id) {
                                   setState(() => _pulledMemory = null);
                                 }
-                                los.deleteGratitude(g.id);
+                                await los.deleteGratitude(g.id);
                               },
                               icon: Icon(
                                 LucideIcons.x,
@@ -1416,7 +1434,15 @@ class _KilnSanctuaryTab extends StatelessWidget {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       tooltip: 'Delete reward',
-                      onPressed: () => los.deletePersonalReward(r.id),
+                      onPressed: () async {
+                        if (await confirmDotaroDelete(
+                          context,
+                          title: 'Delete "${r.title}"?',
+                          message: 'Remove this personal reward?',
+                        )) {
+                          await los.deletePersonalReward(r.id);
+                        }
+                      },
                       icon: Icon(
                         LucideIcons.trash2,
                         size: 14,

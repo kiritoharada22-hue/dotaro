@@ -189,17 +189,28 @@ class _ResponsivePreviewHostState extends State<_ResponsivePreviewHost> {
 
   @override
   Widget build(BuildContext context) {
+    // On native iOS & Android, NEVER wrap in a nested Navigator so hardware/gesture
+    // Back buttons pop pushed routes, dialogs, and TempoHomeShell PopScope cleanly!
+    if (!kIsWeb) return widget.child;
+
     final size = MediaQuery.sizeOf(context);
     final showFrame =
-        kIsWeb && size.width > 580 && widget.controller.settings.phoneFrameOnWeb;
+        size.width > 580 && widget.controller.settings.phoneFrameOnWeb;
 
-    // Single persistent Navigator tree kept alive across frame toggles
-    final appCanvas = ScaffoldMessenger(
-      key: _innerMessengerKey,
-      child: Navigator(
-        key: _innerNavKey,
-        onGenerateRoute: (_) => MaterialPageRoute<void>(
-          builder: (_) => widget.child,
+    // Single persistent Navigator tree kept alive across desktop Web bezel toggles
+    final appCanvas = PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _innerNavKey.currentState?.maybePop();
+      },
+      child: ScaffoldMessenger(
+        key: _innerMessengerKey,
+        child: Navigator(
+          key: _innerNavKey,
+          onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (_) => widget.child,
+          ),
         ),
       ),
     );
