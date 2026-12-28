@@ -63,6 +63,23 @@ BAD_MATCH_WORDS = (
 
 _video_locks: dict[str, asyncio.Lock] = {}
 _yt_dlp_version_cache: Optional[str] = None
+_ffmpeg_path_cache: Optional[str] = None
+
+
+def _find_ffmpeg() -> Optional[str]:
+    global _ffmpeg_path_cache
+    if _ffmpeg_path_cache is not None:
+        return _ffmpeg_path_cache or None
+    found = shutil.which("ffmpeg")
+    if not found:
+        try:
+            import imageio_ffmpeg  # type: ignore
+
+            found = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            found = None
+    _ffmpeg_path_cache = found or ""
+    return found
 
 
 def _get_lock(key: str) -> asyncio.Lock:
@@ -247,7 +264,7 @@ async def _download_with_metadata(video_id: str) -> tuple[Path, dict[str, Any]]:
         _prune_cache_if_needed()
         tmp_stem = CACHE_DIR / f"{video_id}_{int(time.time() * 1000)}.tmp"
         url = f"https://www.youtube.com/watch?v={video_id}"
-        has_ffmpeg = shutil.which("ffmpeg") is not None
+        ffmpeg_exe = _find_ffmpeg()
 
         # Skip live streams & overly huge tracks in one pass via --match-filter
         cmd = _base_yt_dlp_cmd() + [
@@ -296,11 +313,11 @@ async def _download_with_metadata(video_id: str) -> tuple[Path, dict[str, Any]]:
             raise HTTPException(status_code=502, detail="Audio stream returned empty file.")
 
         final_tmp = CACHE_DIR / f"{tmp_stem.name}_faststart.m4a"
-        if has_ffmpeg:
+        if ffmpeg_exe:
             ext_lower = downloaded.suffix.lower()
             if ext_lower in (".m4a", ".mp4", ".aac"):
                 ff_cmd = [
-                    "ffmpeg", "-y", "-loglevel", "error",
+                    ffmpeg_exe, "-y", "-loglevel", "error",
                     "-i", str(downloaded),
                     "-vn", "-c:a", "copy",
                     "-movflags", "+faststart",
@@ -308,7 +325,7 @@ async def _download_with_metadata(video_id: str) -> tuple[Path, dict[str, Any]]:
                 ]
             else:
                 ff_cmd = [
-                    "ffmpeg", "-y", "-loglevel", "error",
+                    ffmpeg_exe, "-y", "-loglevel", "error",
                     "-i", str(downloaded),
                     "-vn", "-c:a", "aac", "-b:a", "128k",
                     "-movflags", "+faststart",
@@ -371,7 +388,7 @@ async def health() -> dict[str, Any]:
         "service": "dotaro-audio-server",
         "version": APP_VERSION,
         "yt_dlp_version": await _get_yt_dlp_version(),
-        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffmpeg": _find_ffmpeg() is not None,
         "node": shutil.which("node") is not None,
         "cookies_configured": bool(_ACTIVE_COOKIES and _ACTIVE_COOKIES.exists()),
         "auth_required": bool(API_TOKEN),
