@@ -349,6 +349,23 @@ class FocusAudioService extends ChangeNotifier {
         } else if (state == 'paused') {
           _isBuffering = false;
           _isPlaying = false;
+        } else if (state == 'stopped') {
+          // Native Lock Screen / Notification Stop released the player cleanly;
+          // reset session state so tapping Play starts fresh instead of calling resume on null!
+          _playGeneration++;
+          _activeId = null;
+          _activeSourceLinkId = null;
+          _activeTitle = '';
+          _activeArtist = 'Dotaro Focus Studio';
+          _activeArtworkUrl = null;
+          _isBuffering = false;
+          _isPlaying = false;
+          _positionSeconds = 0.0;
+          positionNotifier.value = 0.0;
+          _durationSeconds = 0.0;
+          _queue = const [];
+          _queueIndex = 0;
+          _retriedTrackIds.clear();
         } else if (state == 'ended') {
           _isBuffering = false;
           _isPlaying = false;

@@ -1127,6 +1127,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
   // 1 = Clean (Google/Apple Carto Voyager @2x in Light / Dark Minimal in Dark)
   // 2 = Satellite (Esri World Imagery + Crisp Street Labels)
   int _mapStyle = 0;
+  bool _showAllRuns = false;
 
   @override
   void dispose() {
@@ -1283,7 +1284,6 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
     required LifeOsController los,
     required MapController ctrl,
     required List<LatLng> guidePoints,
-    required List<LatLng> livePoints,
     required double height,
     required bool isFullscreen,
     VoidCallback? onCloseFullscreen,
@@ -1298,31 +1298,6 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
     final mapBgFallback = darkMapSurface
         ? const Color(0xFF14161B)
         : const Color(0xFFECEAE3);
-
-    final primaryRoute = livePoints.length >= 2 ? livePoints : guidePoints;
-    final kmMarkers = _computeKmMarkers(primaryRoute);
-    final startPin = primaryRoute.isNotEmpty ? primaryRoute.first : null;
-
-    // Telemetry displayed cleanly right over the smoked Strava bottom scrim
-    final guide = los.selectedGuideRoute;
-    final statDist = los.runActive
-        ? '${los.runDistanceKm.toStringAsFixed(2)} km'
-        : (guide != null
-            ? '${guide.distanceKm.toStringAsFixed(1)} km'
-            : '${los.runDistanceKm.toStringAsFixed(2)} km');
-    final statPace = los.runActive
-        ? '${RunRouteService.formatPace(los.runCurrentPaceMinPerKm)} /km'
-        : (guide != null ? '~5:40 /km' : '--:--');
-    final statElevLabel = los.runActive ? 'Elev' : (guide != null ? 'Burn' : 'Elev');
-    final statElev = los.runActive
-        ? '${los.runElevationGain.round()} m'
-        : (guide != null ? '~${(guide.distanceKm * 64).round()} kcal' : '0 m');
-    final statTime = los.runActive
-        ? RunRouteService.formatDuration(los.runElapsedSec)
-        : (guide != null ? '~${guide.estimatedMinutes}m' : '00:00');
-    final modeCaption = los.runActive
-        ? (los.runPaused ? 'Paused' : 'Live')
-        : (guide != null ? 'Route' : 'Distance');
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(isFullscreen ? 26 : 28),
@@ -1390,126 +1365,153 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                       ),
                     ],
                   ),
-                // Live active GPS trace: glowing Strava Blaze double-layer precision stroke
-                if (livePoints.length >= 2)
-                  PolylineLayer(
-                    polylines: [
-                      Polyline(
-                        points: livePoints,
-                        strokeWidth: 11.5,
-                        strokeCap: StrokeCap.round,
-                        color: stravaBlaze.withValues(alpha: 0.30),
-                      ),
-                      Polyline(
-                        points: livePoints,
-                        strokeWidth: 4.4,
-                        borderStrokeWidth: 1.7,
-                        borderColor: Colors.white.withValues(alpha: 0.94),
-                        strokeCap: StrokeCap.round,
-                        color: stravaBlaze,
-                      ),
-                    ],
-                  ),
-                MarkerLayer(
-                  markers: [
-                    // Crisp 1k, 2k, 3k... milepost dots right along the route!
-                    for (final km in kmMarkers)
-                      Marker(
-                        point: km.$2,
-                        width: 28,
-                        height: 18,
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4.5,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF14161C)
-                                  .withValues(alpha: 0.86),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.85),
-                                width: 1.1,
+                // Live GPS trace + markers scoped to liveTickNotifier (0 TileLayer rebuilds!)
+                ValueListenableBuilder<int>(
+                  valueListenable: los.liveTickNotifier,
+                  builder: (context, _, _) {
+                    if (los.runActive) {
+                      _syncMapCamera(los);
+                    }
+                    final livePoints = los.runPoints
+                        .map((pt) => LatLng(pt.lat, pt.lng))
+                        .toList();
+                    final primaryRoute =
+                        livePoints.length >= 2 ? livePoints : guidePoints;
+                    final kmMarkers = _computeKmMarkers(primaryRoute);
+                    final startPin =
+                        primaryRoute.isNotEmpty ? primaryRoute.first : null;
+                    return Stack(
+                      children: [
+                        if (livePoints.length >= 2)
+                          PolylineLayer(
+                            polylines: [
+                              Polyline(
+                                points: livePoints,
+                                strokeWidth: 11.5,
+                                strokeCap: StrokeCap.round,
+                                color: stravaBlaze.withValues(alpha: 0.30),
                               ),
-                            ),
-                            child: Text(
-                              '${km.$1}k',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.w800,
-                                height: 1.0,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    // Emerald Start Pin
-                    if (startPin != null)
-                      Marker(
-                        point: startPin,
-                        width: 16,
-                        height: 16,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.5),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.30),
-                                blurRadius: 5,
+                              Polyline(
+                                points: livePoints,
+                                strokeWidth: 4.4,
+                                borderStrokeWidth: 1.7,
+                                borderColor:
+                                    Colors.white.withValues(alpha: 0.94),
+                                strokeCap: StrokeCap.round,
+                                color: stravaBlaze,
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                    // Live GPS Runner Accuracy Halo + Core Beacon
-                    Marker(
-                      point: LatLng(los.mapLat, los.mapLng),
-                      width: 40,
-                      height: 40,
-                      child: Center(
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: (los.runActive
-                                        ? stravaFlame
-                                        : const Color(0xFF2563EB))
-                                    .withValues(alpha: 0.24),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            Container(
-                              width: 15,
-                              height: 15,
-                              decoration: BoxDecoration(
-                                color: los.runActive
-                                    ? stravaFlame
-                                    : const Color(0xFF2563EB),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 2.8,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.30),
-                                    blurRadius: 6,
+                        MarkerLayer(
+                          markers: [
+                            // Crisp 1k, 2k, 3k... milepost dots right along the route!
+                            for (final km in kmMarkers)
+                              Marker(
+                                point: km.$2,
+                                width: 28,
+                                height: 18,
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4.5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF14161C)
+                                          .withValues(alpha: 0.86),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.85),
+                                        width: 1.1,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '${km.$1}k',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w800,
+                                        height: 1.0,
+                                      ),
+                                    ),
                                   ),
-                                ],
+                                ),
+                              ),
+                            // Emerald Start Pin
+                            if (startPin != null)
+                              Marker(
+                                point: startPin,
+                                width: 16,
+                                height: 16,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF10B981),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 2.5,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.30),
+                                        blurRadius: 5,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            // Live GPS Runner Accuracy Halo + Core Beacon
+                            Marker(
+                              point: LatLng(los.mapLat, los.mapLng),
+                              width: 40,
+                              height: 40,
+                              child: Center(
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: (los.runActive
+                                                ? stravaFlame
+                                                : const Color(0xFF2563EB))
+                                            .withValues(alpha: 0.24),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 15,
+                                      height: 15,
+                                      decoration: BoxDecoration(
+                                        color: los.runActive
+                                            ? stravaFlame
+                                            : const Color(0xFF2563EB),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 2.8,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.30),
+                                            blurRadius: 6,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -1536,7 +1538,7 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
               ),
             ),
 
-            // Bottom Strava-style Smoked Editorial Telemetry Scrim!
+            // Bottom Strava-style Smoked Editorial Telemetry Scrim (scoped to liveTickNotifier!)
             Positioned(
               left: 0,
               right: 0,
@@ -1556,37 +1558,70 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
                       stops: const [0.0, 0.45, 1.0],
                     ),
                   ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: _MapHeroStat(
-                            label: modeCaption,
-                            value: statDist,
-                            highlight: true,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: los.liveTickNotifier,
+                    builder: (context, _, _) {
+                      final guide = los.selectedGuideRoute;
+                      final statDist = los.runActive
+                          ? '${los.runDistanceKm.toStringAsFixed(2)} km'
+                          : (guide != null
+                              ? '${guide.distanceKm.toStringAsFixed(1)} km'
+                              : '${los.runDistanceKm.toStringAsFixed(2)} km');
+                      final statPace = los.runActive
+                          ? '${RunRouteService.formatPace(los.runCurrentPaceMinPerKm)} /km'
+                          : (guide != null ? '~5:40 /km' : '--:--');
+                      final statElevLabel = los.runActive
+                          ? 'Elev'
+                          : (guide != null ? 'Burn' : 'Elev');
+                      final statElev = los.runActive
+                          ? '${los.runElevationGain.round()} m'
+                          : (guide != null
+                              ? '~${(guide.distanceKm * 64).round()} kcal'
+                              : '0 m');
+                      final statTime = los.runActive
+                          ? RunRouteService.formatDuration(los.runElapsedSec)
+                          : (guide != null
+                              ? '~${guide.estimatedMinutes}m'
+                              : '00:00');
+                      final modeCaption = los.runActive
+                          ? (los.runPaused ? 'Paused' : 'Live')
+                          : (guide != null ? 'Route' : 'Distance');
+                      return Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: _MapHeroStat(
+                              label: modeCaption,
+                              value: statDist,
+                              highlight: true,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 3,
-                          child: _MapHeroStat(label: 'Pace', value: statPace),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 3,
-                          child: _MapHeroStat(label: statElevLabel, value: statElev),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 2,
-                          child: _MapHeroStat(
-                            label: 'Time',
-                            value: statTime,
-                            alignEnd: true,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 3,
+                            child: _MapHeroStat(label: 'Pace', value: statPace),
                           ),
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 3,
+                            child: _MapHeroStat(
+                              label: statElevLabel,
+                              value: statElev,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 2,
+                            child: _MapHeroStat(
+                              label: 'Time',
+                              value: statTime,
+                              alignEnd: true,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -1754,30 +1789,23 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
     final los = widget.controller.lifeOs;
+    _syncMapCamera(los);
+    final guidePoints = (los.selectedGuideRoute?.points ?? const [])
+        .map((pt) => LatLng(pt.lat, pt.lng))
+        .toList();
 
-    return ValueListenableBuilder<int>(
-      valueListenable: los.liveTickNotifier,
-      builder: (context, _, _) {
-        _syncMapCamera(los);
-        final guidePoints = (los.selectedGuideRoute?.points ?? const [])
-            .map((pt) => LatLng(pt.lat, pt.lng))
-            .toList();
-        final livePoints =
-            los.runPoints.map((pt) => LatLng(pt.lat, pt.lng)).toList();
-
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 164),
-          children: [
-            _buildMapCanvas(
-              context: context,
-              p: p,
-              los: los,
-              ctrl: _mapController,
-              guidePoints: guidePoints,
-              livePoints: livePoints,
-              height: 348,
-              isFullscreen: false,
-            ),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 164),
+      children: [
+        _buildMapCanvas(
+          context: context,
+          p: p,
+          los: los,
+          ctrl: _mapController,
+          guidePoints: guidePoints,
+          height: 348,
+          isFullscreen: false,
+        ),
             const SizedBox(height: 10),
 
             // Sleek Compact Run Action Strip (100% Continuous Strava GPS timing)
@@ -2030,9 +2058,32 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
 
         if (los.runHistory.isNotEmpty) ...[
           const SizedBox(height: 14),
-          Text('Past Runs', style: Theme.of(context).textTheme.titleMedium),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Past Runs (${los.runHistory.length})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (los.runHistory.length > 5)
+                TextButton(
+                  onPressed: () =>
+                      setState(() => _showAllRuns = !_showAllRuns),
+                  child: Text(
+                    _showAllRuns
+                        ? 'Show less'
+                        : 'Show all (${los.runHistory.length})',
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(height: 8),
-          for (final r in los.runHistory.take(5))
+          for (final r in _showAllRuns
+              ? los.runHistory
+              : los.runHistory.take(5))
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: ClayCard(
@@ -2125,8 +2176,6 @@ class _StravaGpsRunViewState extends State<_StravaGpsRunView> {
             ),
         ],
       ],
-    );
-      },
     );
   }
 }
@@ -2837,14 +2886,21 @@ class _HiitTimerView extends StatelessWidget {
 // =============================================================================
 // 2. FUEL — HYDRATION CARAFE, CAFFEINE HALF-LIFE & 1-TAP PROTEIN RING
 // =============================================================================
-class _FuelTab extends StatelessWidget {
+class _FuelTab extends StatefulWidget {
   const _FuelTab({required this.controller});
   final TempoController controller;
 
   @override
+  State<_FuelTab> createState() => _FuelTabState();
+}
+
+class _FuelTabState extends State<_FuelTab> {
+  bool _showAllFuel = false;
+
+  @override
   Widget build(BuildContext context) {
     final p = TempoPalette.of(context);
-    final los = controller.lifeOs;
+    final los = widget.controller.lifeOs;
     final pct = los.todayHydrationProgress;
     final caff = los.activeCaffeineMg();
     final clearAt = los.caffeineClearTime();
@@ -3089,12 +3145,32 @@ class _FuelTab extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Recent Fuel Log',
-                  style: Theme.of(context).textTheme.titleSmall,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Recent Fuel Log',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                    if (los.drinks.length > 6 || los.proteinLogs.length > 6)
+                      TextButton(
+                        onPressed: () =>
+                            setState(() => _showAllFuel = !_showAllFuel),
+                        child: Text(
+                          _showAllFuel
+                              ? 'Show less'
+                              : 'Show all (${los.drinks.length + los.proteinLogs.length})',
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 8),
-                for (final d in los.drinks.take(6))
+                for (final d in _showAllFuel
+                    ? los.drinks
+                    : los.drinks.take(6))
                   Row(
                     children: [
                       Icon(LucideIcons.droplets,
@@ -3126,7 +3202,9 @@ class _FuelTab extends StatelessWidget {
                       ),
                     ],
                   ),
-                for (final pr in los.proteinLogs.take(6))
+                for (final pr in _showAllFuel
+                    ? los.proteinLogs
+                    : los.proteinLogs.take(6))
                   Row(
                     children: [
                       Icon(LucideIcons.utensils, size: 14, color: p.routine),
@@ -3215,7 +3293,7 @@ class _FuelTab extends StatelessWidget {
                   setS(() => errorMsg = 'Enter protein grams > 0.');
                   return;
                 }
-                controller.lifeOs.logProtein(
+                widget.controller.lifeOs.logProtein(
                   label: lbl.text.trim().isEmpty ? 'Meal' : lbl.text.trim(),
                   grams: grams,
                 );
@@ -3439,6 +3517,7 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
   double _hours = 7.5;
   int _quality = 4;
   bool _showManualLog = false;
+  bool _showAllSleep = false;
 
   String _fmtHour(int h) => '${h.toString().padLeft(2, '0')}:00';
 
@@ -3834,12 +3913,33 @@ class _SleepAndCareTabState extends State<_SleepAndCareTab> {
         // 4. Recent Sleep Log History
         if (los.sleepLogs.isNotEmpty) ...[
           const SizedBox(height: 14),
-          Text(
-            'Recent Sleep Log',
-            style: Theme.of(context).textTheme.titleMedium,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Recent Sleep Log (${los.sleepLogs.length})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (los.sleepLogs.length > 7)
+                TextButton(
+                  onPressed: () =>
+                      setState(() => _showAllSleep = !_showAllSleep),
+                  child: Text(
+                    _showAllSleep
+                        ? 'Show less'
+                        : 'Show all (${los.sleepLogs.length})',
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 8),
-          ...los.sleepLogs.reversed.take(7).map(
+          ...(_showAllSleep
+                  ? los.sleepLogs.reversed
+                  : los.sleepLogs.reversed.take(7))
+              .map(
                 (entry) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: ClayCard(

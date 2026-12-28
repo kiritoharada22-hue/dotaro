@@ -22,6 +22,7 @@ import 'screens/today_world_screen.dart';
 import 'screens/vault_world_screen.dart';
 import 'services/clay_shader_loader.dart';
 import 'services/focus_audio_service.dart';
+import 'services/notification_service.dart';
 import 'services/run_route_service.dart';
 import 'services/sound_haptics.dart';
 import 'services/widget_sync_service.dart';
@@ -94,6 +95,18 @@ Future<void> tempoHomeWidgetInteractivityCallback(Uri? uri) async {
       settings: settings,
       lifeOsExtras: lifeOs.buildWidgetExtras(),
     );
+    // Also resync pending local notifications so checking off a routine from
+    // the Android Home Screen cancels any later-today reminder for it!
+    try {
+      final notif = NotificationService();
+      await notif.initialize();
+      await notif.syncReminders(
+        items: items,
+        settings: settings,
+        completions: updatedComps,
+        extraReminders: lifeOs.buildLifeOsReminders(now: now),
+      );
+    } catch (_) {}
   } catch (e) {
     debugPrint('HomeWidget interactivity error: $e');
   } finally {

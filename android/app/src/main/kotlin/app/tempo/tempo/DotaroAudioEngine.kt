@@ -129,7 +129,7 @@ object DotaroAudioEngine {
                 ACTION_PREV -> onRemoteCommand?.invoke("previous")
                 ACTION_STOP -> {
                     stopStream()
-                    onStreamStateChanged?.invoke("paused")
+                    onStreamStateChanged?.invoke("stopped")
                 }
             }
         }
@@ -166,7 +166,7 @@ object DotaroAudioEngine {
                     override fun onSeekTo(pos: Long) { seekStream(pos / 1000.0) }
                     override fun onStop() {
                         stopStream()
-                        onStreamStateChanged?.invoke("paused")
+                        onStreamStateChanged?.invoke("stopped")
                     }
                 })
             }
@@ -254,8 +254,13 @@ object DotaroAudioEngine {
         session.isActive = true
     }
 
-    internal fun buildCurrentNotification(ctx: Context): Notification? {
+    internal fun buildCurrentNotification(
+        ctx: Context,
+        requirePlaying: Boolean = false,
+    ): Notification? {
         val session = mediaSession ?: return null
+        if (!isPrepared || mediaPlayer == null) return null
+        if (requirePlaying && !isStreamPlaying) return null
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val openIntent = PendingIntent.getActivity(ctx, 10, Intent(ctx, MainActivity::class.java), flags)
         val prevPi = PendingIntent.getBroadcast(ctx, 11, Intent(ACTION_PREV).setPackage(ctx.packageName), flags)

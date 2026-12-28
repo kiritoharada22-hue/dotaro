@@ -101,7 +101,7 @@ final class DotaroAudioEngine {
     cc.stopCommand.isEnabled = true
     cc.stopCommand.addTarget { [weak self] _ in
       self?.stopStream()
-      self?.onStreamStateChanged?("paused")
+      self?.onStreamStateChanged?("stopped")
       return .success
     }
 
@@ -340,15 +340,32 @@ final class DotaroAudioEngine {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
+  private func loadBundledDotaroLogo() -> UIImage? {
+    if let resPath = Bundle.main.resourcePath {
+      let flutterAsset = (resPath as NSString)
+        .appendingPathComponent("Frameworks/App.framework/flutter_assets/assets/clay/app_icon.png")
+      if let img = UIImage(contentsOfFile: flutterAsset) {
+        return img
+      }
+    }
+    if let appBundle = Bundle(identifier: "io.flutter.flutter.app"),
+       let assetPath = appBundle.path(forResource: "flutter_assets/assets/clay/app_icon", ofType: "png"),
+       let img = UIImage(contentsOfFile: assetPath) {
+      return img
+    }
+    return UIImage(named: "AppIcon")
+  }
+
   private func loadArtworkAsync(urlString: String?) {
     artworkTask?.cancel()
     artworkTask = nil
     currentArtwork = nil
     currentArtworkUrl = urlString
 
-    // Crisp fallback Dotaro app icon artwork so Lock Screen card ALWAYS looks rich
-    if let appIcon = UIImage(named: "AppIcon") {
-      currentArtwork = MPMediaItemArtwork(boundsSize: appIcon.size) { _ in appIcon }
+    // Crisp fallback Dotaro 3D logo artwork from Flutter asset bundle so Lock Screen
+    // card ALWAYS displays real Dotaro artwork for built-in 24/7 Radio channels!
+    if let fallbackImg = loadBundledDotaroLogo() {
+      currentArtwork = MPMediaItemArtwork(boundsSize: fallbackImg.size) { _ in fallbackImg }
     }
 
     guard let raw = urlString, !raw.isEmpty, let url = URL(string: raw) else {

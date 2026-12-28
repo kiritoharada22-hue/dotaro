@@ -94,7 +94,9 @@ struct CancelSleepCheckIntent: LiveActivityIntent {
     DotaroSharedStore.setSleepCheckAction("cancelled")
     #if canImport(ActivityKit)
     for activity in Activity<DotaroActivityAttributes>.activities {
-      await activity.end(nil, dismissalPolicy: .immediate)
+      if activity.content.state.kind == "sleep_check" || activity.content.state.kind == "sleep_active" {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      }
     }
     #endif
     return .result()
@@ -110,7 +112,9 @@ struct WakeUpSleepIntent: LiveActivityIntent {
     DotaroSharedStore.setSleepCheckAction("wake_up")
     #if canImport(ActivityKit)
     for activity in Activity<DotaroActivityAttributes>.activities {
-      await activity.end(nil, dismissalPolicy: .immediate)
+      if activity.content.state.kind == "sleep_check" || activity.content.state.kind == "sleep_active" {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      }
     }
     #endif
     return .result()
@@ -124,8 +128,13 @@ struct DismissIslandAlertIntent: LiveActivityIntent {
 
   func perform() async throws -> some IntentResult {
     #if canImport(ActivityKit)
+    let alertKinds: Set<String> = [
+      "alert", "bill", "birthday", "hydration", "sleep_watch", "study", "countdown", "sidestore"
+    ]
     for activity in Activity<DotaroActivityAttributes>.activities {
-      await activity.end(nil, dismissalPolicy: .immediate)
+      if alertKinds.contains(activity.content.state.kind) {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      }
     }
     #endif
     return .result()

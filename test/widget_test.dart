@@ -1588,7 +1588,7 @@ void main() {
 
       // 6. Verify even H.264 dimensions (540x676) + YouTube live HLS support
       final shareSheet = File('lib/widgets/run_share_studio_sheet.dart').readAsStringSync();
-      expect(shareSheet, contains('const outH = 676;'));
+      expect(shareSheet, contains('useNativeMp4 ? 676 : 526'));
       expect(shareSheet, contains('sharePositionOrigin'));
       expect(shareSheet, contains('_encodeGifIsolate'));
       final songResolver = File('lib/services/song_resolver_service.dart').readAsStringSync();
@@ -2026,6 +2026,100 @@ void main() {
 
       final mediaStub = File('lib/widgets/media_embed_stub.dart').readAsStringSync();
       expect(mediaStub, contains('onWebResourceError'));
+    });
+
+    test('QA Audit Round 3 — Auto-Sleep Night 2+ pre-midnight, ICS nthWeekday, pace rounding & native Swift/Kotlin/Dart hardening', () async {
+      // 1. Auto-Sleep Night 2+ pre-midnight bug fix:
+      // Mon 07:00 wake logs Mon sleep -> Mon 07:15 lock must NOT re-arm -> Mon 23:00 lock MUST arm!
+      SharedPreferences.setMockInitialValues({});
+      final los = LifeOsController();
+      addTearDown(los.dispose);
+      await los.initialize();
+
+      final night1Start = DateTime(2026, 12, 27, 23, 0);
+      await los.onAppPaused(night1Start);
+      expect(los.activeIdleSession, isNotNull);
+
+      final monMorningWake = DateTime(2026, 12, 28, 7, 0);
+      await los.reconcileIdleSessionOnResume(monMorningWake);
+      expect(los.activeIdleSession, isNull);
+      expect(los.sleepLogs.length, 1);
+      expect(los.sleepLogs.first.dateKey, '2026-12-28');
+
+      // Locking 15 min after waking (07:15, post-midnight half) must NOT falsely re-arm!
+      await los.onAppPaused(DateTime(2026, 12, 28, 7, 15));
+      expect(los.activeIdleSession, isNull);
+
+      // Locking that same evening at 23:00 (pre-midnight half of Night 2) MUST arm!
+      await los.onAppPaused(DateTime(2026, 12, 28, 23, 0));
+      expect(los.activeIdleSession, isNotNull);
+      expect(los.activeIdleSession!.autoArmed, isTrue);
+
+      // Next morning Tue 07:00 logs Night 2 under 2026-12-29 cleanly!
+      await los.reconcileIdleSessionOnResume(DateTime(2026, 12, 29, 7, 0));
+      expect(los.sleepLogs.length, 2);
+      expect(los.sleepLogs.last.dateKey, '2026-12-29');
+
+      // 2. ICS nthWeekday round-trip preserves nthWeek & RepeatFrequency.nthWeekday
+      final nthItem = TempoItemModel(
+        id: 'nth-1',
+        type: ItemType.schedule,
+        title: 'Monthly Ceramic Club',
+        startAt: DateTime(2026, 12, 8, 18, 0),
+        endAt: DateTime(2026, 12, 8, 19, 30),
+        repeatRule: const RepeatRule(
+          frequency: RepeatFrequency.nthWeekday,
+          weekdays: [DateTime.tuesday],
+          nthWeek: 2,
+        ),
+        updatedAt: DateTime(2026, 12, 1),
+      );
+      final ics = IcsService.exportToIcs([nthItem]);
+      expect(ics, contains('BYDAY=2TU'));
+      final imported = IcsService.importFromIcs(ics);
+      expect(imported.length, 1);
+      expect(imported.first.repeatRule.frequency, RepeatFrequency.nthWeekday);
+      expect(imported.first.repeatRule.nthWeek, 2);
+      expect(imported.first.repeatRule.weekdays, [DateTime.tuesday]);
+
+      // 3. Pace rounding exact to nearest second (no 5:59 bias on 5.995)
+      expect(RunRouteService.formatPace(5.995), '6:00');
+
+      // 4. Native Swift, Kotlin & Dart deep-audit hardening assertions
+      final appDel = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+      expect(appDel, contains('autoreleasepool'));
+      expect(appDel, contains('enqueueActivityWork'));
+      expect(appDel, contains('FlutterMethodNotImplemented'));
+
+      final iosAudio = File('ios/Runner/DotaroAudioEngine.swift').readAsStringSync();
+      expect(iosAudio, contains('onStreamStateChanged?("stopped")'));
+      expect(iosAudio, contains('loadBundledDotaroLogo'));
+
+      final iosWidgets = File('ios/DotaroLiveActivity/DotaroHomeAndLockWidgets.swift').readAsStringSync();
+      expect(iosWidgets, contains('activity.content.state.kind == "sleep_check"'));
+      expect(iosWidgets, contains('alertKinds.contains(activity.content.state.kind)'));
+
+      final ktAudio = File('android/app/src/main/kotlin/app/tempo/tempo/DotaroAudioEngine.kt').readAsStringSync();
+      expect(ktAudio, contains('onStreamStateChanged?.invoke("stopped")'));
+      expect(ktAudio, contains('requirePlaying: Boolean = false'));
+      expect(ktAudio, contains('if (!isPrepared || mediaPlayer == null) return null'));
+
+      final ktMediaSvc = File('android/app/src/main/kotlin/app/tempo/tempo/DotaroMediaService.kt').readAsStringSync();
+      expect(ktMediaSvc, contains('requirePlaying = true'));
+
+      final ktMain = File('android/app/src/main/kotlin/app/tempo/tempo/MainActivity.kt').readAsStringSync();
+      expect(ktMain, contains('coldStart: Boolean'));
+      expect(ktMain, contains('MethodChannel.Result'));
+
+      final audioSvc = File('lib/services/focus_audio_service.dart').readAsStringSync();
+      expect(audioSvc, contains("state == 'stopped'"));
+
+      final songRes = File('lib/services/song_resolver_service.dart').readAsStringSync();
+      expect(songRes, contains('Uri.encodeComponent(uri.toString())'));
+      expect(songRes, contains('firstPlayableIdx'));
+
+      final mainDart = File('lib/main.dart').readAsStringSync();
+      expect(mainDart, contains('await notif.syncReminders('));
     });
   });
 }

@@ -31,7 +31,7 @@ class MainActivity : FlutterActivity() {
                 else -> result.success(false)
             }
         }
-        handleDeepLinkIntent(intent)
+        handleDeepLinkIntent(intent, coldStart = true)
 
         val audioChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.dotaro/audio")
         DotaroAudioEngine.onStreamStateChanged = { state ->
@@ -120,19 +120,33 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLinkIntent(intent)
+        handleDeepLinkIntent(intent, coldStart = false)
     }
 
-    private fun handleDeepLinkIntent(intent: Intent?) {
+    private fun handleDeepLinkIntent(intent: Intent?, coldStart: Boolean) {
         val data = intent?.data ?: return
         if (data.scheme?.lowercase() != "dotaro") return
         val host = data.host?.trim().orEmpty()
         if (host.isEmpty()) return
+        // On cold start, Dart hasn't registered LiveActivityService.setDeepLinkHandler yet,
+        // so queue in pendingDeepLinkHost for drainPendingNativeActions()!
         val chan = liveActivityChannel
-        if (chan != null) {
+        if (!coldStart && chan != null) {
             mainHandler.post {
                 try {
-                    chan.invokeMethod("onDeepLink", host)
+                    chan.invokeMethod(
+                        "onDeepLink",
+                        host,
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {}
+                            override fun error(code: String, msg: String?, details: Any?) {
+                                pendingDeepLinkHost = host
+                            }
+                            override fun notImplemented() {
+                                pendingDeepLinkHost = host
+                            }
+                        },
+                    )
                 } catch (_: Throwable) {
                     pendingDeepLinkHost = host
                 }

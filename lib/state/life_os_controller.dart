@@ -2369,6 +2369,33 @@ class LifeOsController extends ChangeNotifier {
     await _persist();
   }
 
+  /// Returns true ONLY if sleep has already been logged for the *current* bedtime
+  /// cycle — preventing morning wake logs (e.g. Mon 07:00) from blocking pre-midnight
+  /// Auto-Sleep arming that same evening (Mon 23:00), while still blocking immediate
+  /// re-arming right after waking up (Mon 07:15)!
+  bool _hasSleepLoggedForCurrentNight(DateTime now) {
+    final startH = _autoSleepConfig.windowStartHour;
+    final endH = _autoSleepConfig.windowEndHour;
+    if (startH > endH) {
+      if (now.hour >= startH) {
+        // Pre-midnight half (e.g. 22:00–23:59): belongs to tomorrow morning's wake date
+        final nextMorningKey =
+            RepeatEngine.dateKey(now.add(const Duration(days: 1)));
+        if (_sleepLogs.any((s) => s.dateKey == nextMorningKey)) return true;
+        final nightStart = DateTime(now.year, now.month, now.day, startH);
+        return _sleepLogs.any(
+          (s) =>
+              (s.fellAsleepAt != null && !s.fellAsleepAt!.isBefore(nightStart)) ||
+              (s.wokeUpAt != null && now.difference(s.wokeUpAt!).inHours < 4),
+        );
+      }
+      // Post-midnight half (e.g. 00:00–07:59): belongs to today's wake date
+      return _sleepLogs.any((s) => s.dateKey == RepeatEngine.dateKey(now));
+    }
+    // Same-day sleep window (e.g. shift worker 09:00–17:00)
+    return _sleepLogs.any((s) => s.dateKey == RepeatEngine.dateKey(now));
+  }
+
   /// Called when phone locks / app moves to background.
   Future<void> onAppPaused([DateTime? nowOverride]) async {
     // Auto-lock PIN-protected Journal & Money tabs whenever user leaves Dotaro!
@@ -2379,11 +2406,10 @@ class LifeOsController extends ChangeNotifier {
     _lastActiveAt = now;
     final suppressed =
         _sleepSuppressedUntil != null && now.isBefore(_sleepSuppressedUntil!);
-    final alreadyLoggedToday =
-        _sleepLogs.any((s) => s.dateKey == RepeatEngine.dateKey(now));
+    final alreadyLoggedForNight = _hasSleepLoggedForCurrentNight(now);
     if (_activeIdleSession == null &&
         !suppressed &&
-        !alreadyLoggedToday &&
+        !alreadyLoggedForNight &&
         _autoSleepConfig.enabled &&
         _autoSleepConfig.isInsideSleepWindow(now)) {
       // Automatically arm Dynamic Island "Are you sleeping?" check-in!

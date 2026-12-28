@@ -17,6 +17,20 @@ import WidgetKit
   private var widgetSyncChannel: FlutterMethodChannel?
   private var audioChannel: FlutterMethodChannel?
   private var mediaExportChannel: FlutterMethodChannel?
+  private var activityQueueTask: Task<Void, Never>?
+
+  /// Serializes all ActivityKit updates/ends on main queue so rapid startOrUpdate
+  /// & endKinds calls never race out of order or access `activityQueueTask` off-main.
+  private func enqueueActivityWork(_ work: @escaping () async -> Void) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      let prev = self.activityQueueTask
+      self.activityQueueTask = Task {
+        await prev?.value
+        await work()
+      }
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -123,7 +137,7 @@ import WidgetKit
       )
       let activityContent = ActivityContent(state: state, staleDate: end)
 
-      Task {
+      enqueueActivityWork {
         if let existing = Activity<DotaroActivityAttributes>.activities.first {
           // Only elevate if not interrupting an active GPS run, Gym rest, Focus, or manually Pinned item
           let activeKind = existing.content.state.kind
@@ -161,16 +175,20 @@ import WidgetKit
       }
       self.liveActivityChannel = channel
 
-      // Push warm-resume dotaro:// widget & Dynamic Island taps straight to Flutter
-      // so iOS SceneDelegate timing never races with AppLifecycleState.resumed!
+      // Push warm-resume dotaro:// widget & Dynamic Island taps straight to Flutter;
+      // ONLY drain the persisted pending link if Dart actually handled the callback,
+      // so cold-start deep links before Dart registers its handler are NEVER lost!
       NotificationCenter.default.addObserver(
         forName: Notification.Name("DotaroDeepLinkReceived"),
         object: nil,
         queue: .main
       ) { [weak self] notif in
         guard let host = notif.object as? String, !host.isEmpty else { return }
-        _ = DotaroSharedStore.drainPendingDeepLink()
-        self?.liveActivityChannel?.invokeMethod("onDeepLink", arguments: host)
+        self?.liveActivityChannel?.invokeMethod("onDeepLink", arguments: host) { res in
+          if res is FlutterError { return }
+          if let obj = res as AnyObject?, obj === FlutterMethodNotImplemented { return }
+          _ = DotaroSharedStore.drainPendingDeepLink()
+        }
       }
 
       let widgetChannel = FlutterMethodChannel(
@@ -274,37 +292,44 @@ import WidgetKit
 
         let frameDuration = CMTime(value: 1, timescale: max(1, fps))
         for (idx, path) in framePaths.enumerated() {
-          var waitTicks = 0
-          while !input.isReadyForMoreMediaData && writer.status == .writing && waitTicks < 400 {
-            Thread.sleep(forTimeInterval: 0.005)
-            waitTicks += 1
+          var shouldStop = false
+          autoreleasepool {
+            var waitTicks = 0
+            while !input.isReadyForMoreMediaData && writer.status == .writing && waitTicks < 400 {
+              Thread.sleep(forTimeInterval: 0.005)
+              waitTicks += 1
+            }
+            if writer.status != .writing {
+              shouldStop = true
+              return
+            }
+            guard let img = UIImage(contentsOfFile: path)?.cgImage,
+                  let pool = adaptor.pixelBufferPool else { return }
+            var bufferOpt: CVPixelBuffer?
+            let status = CVPixelBufferPoolCreatePixelBuffer(
+              kCFAllocatorDefault,
+              pool,
+              &bufferOpt
+            )
+            guard status == kCVReturnSuccess, let pb = bufferOpt else { return }
+            CVPixelBufferLockBaseAddress(pb, [])
+            if let base = CVPixelBufferGetBaseAddress(pb),
+               let ctx = CGContext(
+                 data: base,
+                 width: width,
+                 height: height,
+                 bitsPerComponent: 8,
+                 bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+                 space: CGColorSpaceCreateDeviceRGB(),
+                 bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+               ) {
+              ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            CVPixelBufferUnlockBaseAddress(pb, [])
+            let pts = CMTimeMultiply(frameDuration, multiplier: Int32(idx))
+            adaptor.append(pb, withPresentationTime: pts)
           }
-          if writer.status != .writing { break }
-          guard let img = UIImage(contentsOfFile: path)?.cgImage,
-                let pool = adaptor.pixelBufferPool else { continue }
-          var bufferOpt: CVPixelBuffer?
-          let status = CVPixelBufferPoolCreatePixelBuffer(
-            kCFAllocatorDefault,
-            pool,
-            &bufferOpt
-          )
-          guard status == kCVReturnSuccess, let pb = bufferOpt else { continue }
-          CVPixelBufferLockBaseAddress(pb, [])
-          if let base = CVPixelBufferGetBaseAddress(pb),
-             let ctx = CGContext(
-               data: base,
-               width: width,
-               height: height,
-               bitsPerComponent: 8,
-               bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
-               space: CGColorSpaceCreateDeviceRGB(),
-               bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
-             ) {
-            ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
-          }
-          CVPixelBufferUnlockBaseAddress(pb, [])
-          let pts = CMTimeMultiply(frameDuration, multiplier: Int32(idx))
-          adaptor.append(pb, withPresentationTime: pts)
+          if shouldStop { break }
         }
 
         input.markAsFinished()
@@ -483,10 +508,10 @@ import WidgetKit
           : Date(timeIntervalSince1970: endEpochMs / 1000.0).addingTimeInterval(60)
         let content = ActivityContent(state: state, staleDate: staleDate)
 
-        Task {
+        enqueueActivityWork {
           if let existing = Activity<DotaroActivityAttributes>.activities.first {
             await existing.update(content)
-            result(true)
+            DispatchQueue.main.async { result(true) }
           } else if ActivityAuthorizationInfo().areActivitiesEnabled {
             do {
               let attrs = DotaroActivityAttributes(activityId: kind)
@@ -495,32 +520,32 @@ import WidgetKit
                 content: content,
                 pushType: nil
               )
-              result(true)
+              DispatchQueue.main.async { result(true) }
             } catch {
-              result(false)
+              DispatchQueue.main.async { result(false) }
             }
           } else {
-            result(false)
+            DispatchQueue.main.async { result(false) }
           }
         }
 
       case "endKinds":
         let kinds = Set((call.arguments as? [String: Any])?["kinds"] as? [String] ?? [])
-        Task {
+        enqueueActivityWork {
           for activity in Activity<DotaroActivityAttributes>.activities {
             if kinds.isEmpty || kinds.contains(activity.content.state.kind) {
               await activity.end(nil, dismissalPolicy: .immediate)
             }
           }
-          result(true)
+          DispatchQueue.main.async { result(true) }
         }
 
       case "endAll":
-        Task {
+        enqueueActivityWork {
           for activity in Activity<DotaroActivityAttributes>.activities {
             await activity.end(nil, dismissalPolicy: .immediate)
           }
-          result(true)
+          DispatchQueue.main.async { result(true) }
         }
 
       default:

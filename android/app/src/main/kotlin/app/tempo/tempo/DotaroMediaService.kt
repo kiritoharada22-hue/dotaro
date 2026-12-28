@@ -17,7 +17,7 @@ class DotaroMediaService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notif = DotaroAudioEngine.buildCurrentNotification(this)
+        val notif = DotaroAudioEngine.buildCurrentNotification(this, requirePlaying = true)
         if (notif != null) {
             startForegroundCompat(notif)
         } else {

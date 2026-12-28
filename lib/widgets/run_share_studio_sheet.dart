@@ -290,19 +290,20 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
     final tempFrameFiles = <io.File>[];
 
     try {
-      // Strictly EVEN dimensions required by iOS Hardware H.264 (4:2:0 YUV)!
-      const outW = 540;
-      const outH = 676;
-      const canvasSize = Size(540, 676);
+      // Strictly EVEN dimensions required by iOS Hardware H.264 (4:2:0 YUV);
+      // use leaner 420x526 @ 24 frames for software GIF to cut peak RAM ~4x!
+      final outW = useNativeMp4 ? 540 : 420;
+      final outH = useNativeMp4 ? 676 : 526;
+      final canvasSize = Size(outW.toDouble(), outH.toDouble());
 
       // Give freshly switched Esri map tiles a brief settle window before snapshotting
       await _waitForTilesIfStyleRecentlyChanged();
 
-      // Capture the clean Esri map backdrop once (scaled cleanly onto 540x676)
+      // Capture the clean Esri map backdrop once (scaled cleanly onto canvas)
       mapBg = await _captureBoundaryImage(_mapCaptureKey, pixelRatio: 2.0);
       logoImg = await _loadLogoUiImage();
 
-      // Project route coordinates onto our 540x676 canvas cleanly
+      // Project route coordinates onto our export canvas cleanly
       final mapBox =
           _mapCaptureKey.currentContext?.findRenderObject() as RenderBox?;
       final List<Offset> canvasPts;
@@ -315,8 +316,8 @@ class _RunShareStudioSheetState extends State<RunShareStudioSheet>
         canvasPts = _projectPoints(canvasSize, padForCard: true);
       }
 
-      final frameCount = useNativeMp4 ? 60 : 32;
-      final fps = useNativeMp4 ? 20 : 12;
+      final frameCount = useNativeMp4 ? 60 : 24;
+      final fps = useNativeMp4 ? 20 : 10;
       final rawGifFrames = useNativeMp4 ? null : <Uint8List>[];
       final tempDir = !kIsWeb ? await getTemporaryDirectory() : null;
       final stamp = DateTime.now().millisecondsSinceEpoch;

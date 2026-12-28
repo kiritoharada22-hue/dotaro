@@ -247,10 +247,18 @@ class IcsService {
     final count = int.tryParse(map['COUNT'] ?? '');
     final until = map['UNTIL'] != null ? _parseIcsDate(map['UNTIL']!) : null;
     final weekdays = <int>[];
+    int? nthWeek;
     if (map['BYDAY'] != null) {
       for (final tok in map['BYDAY']!.split(',')) {
-        final code = tok.length >= 2 ? tok.substring(tok.length - 2) : tok;
-        final d = dayLookup[code.toUpperCase()];
+        final trimmed = tok.trim().toUpperCase();
+        final nthMatch = RegExp(r'^(-?\d+)([A-Z]{2})$').firstMatch(trimmed);
+        final code = nthMatch != null
+            ? nthMatch.group(2)!
+            : (trimmed.length >= 2 ? trimmed.substring(trimmed.length - 2) : trimmed);
+        if (nthMatch != null && nthWeek == null) {
+          nthWeek = int.tryParse(nthMatch.group(1)!);
+        }
+        final d = dayLookup[code];
         if (d != null && !weekdays.contains(d)) weekdays.add(d);
       }
     }
@@ -258,7 +266,9 @@ class IcsService {
       'DAILY' => RepeatFrequency.daily,
       'WEEKLY' =>
         interval >= 2 ? RepeatFrequency.biweekly : RepeatFrequency.weekly,
-      'MONTHLY' => RepeatFrequency.monthly,
+      'MONTHLY' => nthWeek != null
+          ? RepeatFrequency.nthWeekday
+          : RepeatFrequency.monthly,
       'YEARLY' => RepeatFrequency.yearly,
       _ => RepeatFrequency.none,
     };
@@ -266,6 +276,7 @@ class IcsService {
       frequency: freq,
       interval: interval,
       weekdays: weekdays,
+      nthWeek: nthWeek,
       endDate: until,
       count: count,
     );

@@ -52,8 +52,9 @@ class RunRouteService {
       return '--:--';
     }
     final clamped = paceMinPerKm.clamp(2.0, 25.0);
-    final mins = clamped.floor();
-    final secs = ((clamped - mins) * 60).round().clamp(0, 59);
+    final totalSecs = (clamped * 60).round();
+    final mins = totalSecs ~/ 60;
+    final secs = totalSecs % 60;
     return '$mins:${secs.toString().padLeft(2, '0')}';
   }
 

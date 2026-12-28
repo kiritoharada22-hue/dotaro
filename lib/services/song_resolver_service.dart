@@ -127,11 +127,19 @@ class SongResolverService {
               .timeout(const Duration(seconds: 12));
           if (videos.isNotEmpty) {
             final tracks = <ResolvedSongTrack>[];
+            int firstPlayableIdx = -1;
             for (var i = 0; i < videos.length; i++) {
               final v = videos[i];
-              String? firstStream;
-              if (i == 0) {
-                firstStream = await _extractBestAudioUrl(yt, v.id.value);
+              String? stream;
+              // Try up to first 4 videos until we find a playable stream
+              // (so a private/age-gated track #1 never aborts the entire playlist!)
+              if (firstPlayableIdx == -1 && i < 4) {
+                stream = await _extractBestAudioUrl(
+                  yt,
+                  v.id.value,
+                  isLive: v.isLive,
+                );
+                if (stream != null) firstPlayableIdx = i;
               }
               tracks.add(
                 ResolvedSongTrack(
@@ -143,12 +151,16 @@ class SongResolverService {
                   artworkUrl: v.thumbnails.highResUrl,
                   durationSeconds:
                       (v.duration?.inSeconds ?? 0).toDouble(),
-                  streamUrl: firstStream,
+                  streamUrl: stream,
                   youtubeVideoId: v.id.value,
                 ),
               );
             }
-            if (tracks.first.streamUrl != null) {
+            if (firstPlayableIdx >= 0) {
+              if (firstPlayableIdx > 0) {
+                final playable = tracks.removeAt(firstPlayableIdx);
+                tracks.insert(0, playable);
+              }
               return SongResolveResult(tracks: tracks);
             }
           }
@@ -291,9 +303,19 @@ class SongResolverService {
             .timeout(const Duration(seconds: 10));
         if (hlsUrl.isNotEmpty) return hlsUrl;
       }
-      final manifest = await yt.videos.streamsClient
-          .getManifest(videoId)
-          .timeout(const Duration(seconds: 10));
+      StreamManifest? manifest;
+      try {
+        manifest = await yt.videos.streamsClient
+            .getManifest(videoId)
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        // Live streams can throw on getManifest when isLive wasn't known upfront;
+        // try HLS live stream directly before failing!
+        final hlsUrl = await yt.videos.streamsClient
+            .getHttpLiveStreamUrl(VideoId(videoId))
+            .timeout(const Duration(seconds: 8));
+        return hlsUrl.isNotEmpty ? hlsUrl : null;
+      }
       final audioOnly = manifest.audioOnly.toList();
       if (audioOnly.isEmpty) {
         final muxed = manifest.muxed.toList();
@@ -445,10 +467,10 @@ class SongResolverService {
 
     if (tracks.isNotEmpty) return tracks;
 
-    // 2. Fallback to Spotify public oEmbed API (title + high-res cover art)
+    // 2. Fallback to Spotify public oEmbed API (using resolved open.spotify.com URI!)
     try {
       final oembed = Uri.parse(
-        'https://open.spotify.com/oembed?url=${Uri.encodeComponent(link.url.trim())}',
+        'https://open.spotify.com/oembed?url=${Uri.encodeComponent(uri.toString())}',
       );
       final res = await http.get(oembed).timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
