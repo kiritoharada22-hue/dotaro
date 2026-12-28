@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: dotaro-audio-server
+    runtime: docker
+    plan: free
+    rootDir: dotaro_audio_server
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: API_TOKEN
+        generateValue: true
+      - key: CACHE_MAX_MB
+        value: "180"
+      - key: YT_COOKIES_B64
+        sync: false
